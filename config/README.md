@@ -1,58 +1,42 @@
-# Minimal Debian desktop configuration
+# Desktop configuration
 
-`desktop/` is the maintained core, **not** a copy of the Arch desktop. Bootstrap
-copies the files listed in `manifest.txt` to root-owned
-`/usr/local/share/xc0-desktop`, then links each leaf into the selected user's
-`.config`. The Git checkout can stay root-owned and need not live in the user's
-home. GNU stow is not needed.
+The desktop is **DMS-owned**: `dms setup headless --compositor hyprland --terminal kitty`
+generates the Hyprland (`hyprland.lua`, `dms/*.lua`) and Kitty configuration in the
+login user's `.config` at bootstrap time, so those files are not shipped in this
+repository. Per-machine tweaks and theme live in the operator's dotfiles repository,
+not here.
 
-Conflicting files, directories, and symlinks are moved alongside the destination
-as `NAME.xc0-backup[.N]`, never deleted. Unrelated files and directories are left
-alone. The helper refuses symlinked parent directories; all home operations run
-as the login user, not root. Repeating bootstrap leaves correct links alone.
+This repository stages only what DMS does not own, copying the files listed in
+`manifest.txt` to root-owned `/usr/local/share/xc0-desktop` and linking each leaf
+into the selected user's `.config`:
 
-The main Hyprland file is native Lua for 0.55.2 and newer. Displays use preferred
-modes at scale 1; blur, shadows and animations are disabled to keep the core small
-and suitable for a 2 GB VM. Add optional per-user overrides to
-`~/.config/hypr/local.lua`; bootstrap does not manage that file. System keyboard
-layout is inherited; no Norwegian/US layout is hardcoded here.
+- `xdg-desktop-portal/hyprland-portals.conf` — portal ordering (GTK for file
+  selection, Hyprland for screen sharing).
+- `uwsm/env` — session environment owned by UWSM.
+- `autostart/*` — NetworkManager applet, Blueman, and the polkit agent, launched
+  through XDG autostart.
+
+Conflicting files, directories, and symlinks are moved alongside the destination as
+`NAME.xc0-backup[.N]`, never deleted. Unrelated files are left alone. The helper
+refuses symlinked parent directories; all home operations run as the login user, not
+root. Repeating bootstrap leaves correct links alone. The Git checkout can stay
+root-owned and need not live in the user's home; GNU stow is not needed.
 
 UWSM starts the session, propagates its environment and manages native graphical
-units and XDG autostart lifetimes. Debian enables its packaged Waybar, Mako and
-Hypridle user units; PipeWire supplies its own sockets/services. Those are not
-started a second time through custom autostart files. Applets and polkit use XDG
-autostart. Lua calls `uwsm finalize HYPRLAND_INSTANCE_SIGNATURE` once. There are
-no `hl.env`, portal restarts, session-wide driver overrides or duplicate manual
-applet launches. The GTK portal handles file selection, Hyprland handles screen
-sharing. The polkit agent path is Debian's `/usr/libexec/...`, not Arch's path.
+units and XDG autostart lifetimes. PipeWire supplies its own sockets/services.
+Applets and polkit use XDG autostart. The GTK portal handles file selection,
+Hyprland handles screen sharing.
 
 ## First login
 
-At SDDM's graphical login, enter the user's existing credentials. The offered
-`Hyprland (xc0, UWSM)` desktop is native Wayland; only the login greeter uses
-Xorg. This is password-authenticated, not autologin. `Ctrl+Alt+F2` is a rescue TTY.
+At greetd's `dms-greeter` login screen (vt 7), enter the user's existing credentials;
+there is no autologin or default password. The offered session is native Wayland
+Hyprland. `Ctrl+Alt+F2` is a rescue TTY. The Dux desktop (DMS bar, dux-search
+launcher, kitty terminal) provides the shell; keybinds are the Dux defaults, not a
+hand-written config in this repository.
 
-| Shortcut | Action |
-|---|---|
-| Super+Enter | Foot terminal |
-| Super+Space | Fuzzel app launcher |
-| Super+E / Super+B | Files / Firefox |
-| Super+N / Super+Ctrl+B | Network / Bluetooth settings |
-| Super+Q / Super+F / Super+T | Close / fullscreen / floating |
-| Super+arrows | Focus window |
-| Super+1..9 / Super+Shift+1..9 | Focus workspace / move window |
-| Super+left/right mouse button | Move / resize window |
-| Super+L | Lock using the real user's PAM password |
-| Super+Shift+E | Log out (immediate) |
-| Super+Print | Copy a selected screenshot to clipboard |
+## Deliberately not in this repository
 
-The bar exposes network/audio controls, tray, clock, lock and logout without Nerd
-Fonts. Hypridle locks after five minutes, blanks displays after 5.5 minutes, and
-inhibits suspend until the lock surface is ready. Suspend itself remains logind's
-responsibility: no forced VM suspend timer is configured.
-
-## Deliberately deferred
-
-Quickshell, awww, satty, hyprshot, matugen, Nerd Fonts, dynamic wallpaper/theme
-generation, docks, OCR and developer toolchains are not installed or referenced.
-No ported Arch scripts, fetched binaries, secrets or default passwords are used.
+The Hyprland and Kitty configuration is generated by DMS and the operator's
+dotfiles. No ported Arch scripts, fetched binaries, secrets or default passwords
+are used.

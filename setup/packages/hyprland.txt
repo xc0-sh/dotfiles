@@ -1,8 +1,7 @@
-# Only these requested packages are selected from trixie-backports.
-# apt resolves their required libraries without giving all backports priority 500
-# or using a broad `-t trixie-backports` transaction. Forky uses its normal suite.
+# Wayland/Hyprland stack selected from trixie-backports (Hyprland >= 0.55.2 + uwsm).
+# quickshell comes from the Dux OBS repo (packages/dux.txt) so its libcpptrace ABI
+# matches libdux-qt-runtime0 (backports quickshell depends on conflicting libcpptrace1).
 hyprland
-hypridle
-hyprlock
-xdg-desktop-portal-hyprland
 uwsm
+xdg-desktop-portal-hyprland
+hyprland-guiutils

@@ -11,17 +11,9 @@ sudo
 xdg-user-dirs
 xdg-utils
 
-# Native Wayland desktop and X11 application compatibility.
-foot
-fuzzel
-waybar
-mako-notifier
-sddm
-# SDDM's packaged Maui theme avoids the Debian Breeze -> Plasma dependency tree.
-sddm-theme-maui
-# Only the login greeter uses Xorg. The desktop session below is native Wayland.
-xserver-xorg-core
-xserver-xorg-input-libinput
+# Wayland login manager, terminal and X11 application compatibility.
+greetd
+kitty
 xwayland
 libgl1-mesa-dri
 mate-polkit
@@ -55,6 +47,6 @@ grim
 slurp
 wl-clipboard
 
-# Standard readable fonts; the bar uses text, not Nerd Font code points.
+# Standard readable fonts.
 fonts-dejavu-core
 fonts-noto-color-emoji

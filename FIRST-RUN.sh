@@ -264,17 +264,58 @@ check_nvidia_prepared() {
     fi
 }
 
-check_debian_only_apt_policy() {
-    # Reuse the bootstrap's exact APT-origin validator even in --check mode. The
-    # bootstrap itself only validates apt-cache policy during its apply path.
-    if ! sudo bash -c '
-        set -Eeuo pipefail
-        source "$1"
-        PROFILE=thor SUITE=trixie
-        check_apt_suites <<< "$(apt-cache policy)"
-    ' bash "$REPO_ROOT/setup/bootstrap.sh"; then
-        block 'this stage accepts Debian trixie/backports only; FIRST-RUN will not disable or modify NVIDIA/third-party APT sources'
+validate_dux_apt_targets() {
+    local targets=$1 keyring=$2
+    awk -v keyring="$keyring" '
+        function flush() {
+            if (!seen) return
+            if (dux) {
+                found++
+                if (signed_by != keyring) bad = 1
+                if (uri !~ /^https:\/\/download\.opensuse\.org\/repositories\/home:?\/?duxlabs-dev(:?\/[A-Za-z0-9._+-]+)+\/Debian_13\/?$/) bad = 1
+            }
+            seen = dux = 0; signed_by = uri = ""
+        }
+        /^[[:space:]]*$/ { flush(); next }
+        {
+            seen = 1
+            if ($0 ~ /^(Origin|Label|Repo-URI|URI|Site):.*(duxlabs|opensuse\.org)/) dux = 1
+            if ($1 == "Signed-By:") {
+                signed_by = $0; sub(/^Signed-By:[[:space:]]*/, "", signed_by); sub(/[[:space:]]+$/, "", signed_by)
+            }
+            if ($1 == "Repo-URI:") {
+                uri = $0; sub(/^Repo-URI:[[:space:]]*/, "", uri); sub(/[[:space:]]+$/, "", uri)
+            }
+        }
+        END { flush(); exit (bad || !found) ? 1 : 0 }
+    ' <<< "$targets"
+}
+
+check_apt_origin_policy() {
+    local keyring=${1:-/etc/apt/keyrings/duxlabs.gpg}
+    local expected_keyring=$REPO_ROOT/setup/system/duxlabs.gpg
+    local policy targets
+    # Reuse bootstrap's exact APT-origin validator even in --check mode (bootstrap
+    # itself only validates apt-cache policy during its apply path), and require any
+    # active Dux OBS source to be pinned to the exact bundled duxlabs.gpg key.
+    if ! policy=$(sudo apt-cache policy) ||
+       ! (
+           set -Eeuo pipefail
+           source "$REPO_ROOT/setup/bootstrap.sh"
+           PROFILE=thor SUITE=trixie
+           check_apt_suites <<< "$policy"
+       ); then
+        block 'this stage accepts Debian trixie/backports and the pinned Dux OBS repository (signed by duxlabs.gpg) only; FIRST-RUN will not disable or modify NVIDIA/third-party APT sources'
         return 1
+    fi
+    if grep -Eq 'duxlabs|opensuse\.org' <<< "$policy"; then
+        if ! sudo test -f "$keyring" || sudo test -L "$keyring" ||
+           ! sudo cmp -s -- "$expected_keyring" "$keyring" ||
+           ! targets=$(sudo apt-get indextargets) ||
+           ! validate_dux_apt_targets "$targets" "$keyring"; then
+            block 'active Dux OBS APT source must use https://download.opensuse.org/repositories/home:/duxlabs-dev:/.../Debian_13/ signed by the exact bundled /etc/apt/keyrings/duxlabs.gpg'
+            return 1
+        fi
     fi
 }
 
@@ -518,7 +559,7 @@ cleanup() {
 }
 
 run_bootstrap() {
-    check_debian_only_apt_policy || return 1
+    check_apt_origin_policy || return 1
     sudo bash "$REPO_ROOT/setup/bootstrap.sh" --profile thor --user marius --nvidia-prepared --dry-run
     [[ $MODE == apply ]] || return 0
     ask_to_continue 'APPLY THOR DESKTOP'
@@ -538,7 +579,7 @@ main() {
     (( BLOCKED == 0 )) || { log 'no package changes made; resolve the blockers and rerun'; exit 3; }
 
     if (( NO_XCCODE == 0 )); then
-        check_debian_only_apt_policy || { log 'no xccode install attempted'; exit 3; }
+        check_apt_origin_policy || { log 'no xccode install attempted'; exit 3; }
     fi
 
     if [[ $NO_XCCODE == 0 ]]; then

@@ -1,12 +1,6 @@
 # Paths beneath the login user's .config, linked individually (not whole trees).
-hypr/hyprland.lua
-hypr/hypridle.conf
-hypr/hyprlock.conf
-waybar/config.jsonc
-waybar/style.css
-foot/foot.ini
-fuzzel/fuzzel.ini
-mako/config
+# DMS now owns hypr/ (hyprland.lua, dms/*.lua, lock/idle), kitty/ and its
+# bar/launcher/notification modules; the repo only stages what DMS does not.
 xdg-desktop-portal/hyprland-portals.conf
 uwsm/env
 autostart/nm-applet.desktop

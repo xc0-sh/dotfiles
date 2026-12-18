@@ -1,5 +1,5 @@
 #!/bin/sh
-# SDDM's PAM session supplies logind, the user bus and XDG_RUNTIME_DIR.
+# greetd's PAM session supplies logind, the user bus and XDG_RUNTIME_DIR.
 # UWSM owns environment propagation, XDG autostart and session teardown.
 set -eu
 if [ "$(id -u)" -eq 0 ] || [ -z "${XDG_RUNTIME_DIR:-}" ]; then

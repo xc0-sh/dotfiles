@@ -3,8 +3,8 @@ Package: *
 Pin: release n=trixie-backports
 Pin-Priority: 100
 
-# Only the selected desktop stack follows backports on subsequent apt upgrades.
-Package: hyprland hypridle hyprlock xdg-desktop-portal-hyprland uwsm
+# Only the selected Hyprland stack follows backports on subsequent apt upgrades.
+Package: hyprland uwsm xdg-desktop-portal-hyprland hyprland-guiutils
 Pin: release n=trixie-backports
 Pin-Priority: 990
 

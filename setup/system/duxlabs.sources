@@ -1,0 +1,12 @@
+# Dux/DMS desktop (home:duxlabs-dev OBS) — the operator's Hyprland desktop, same
+# stack as loki. Signed by /etc/apt/keyrings/duxlabs.gpg
+# (fingerprint 0AB8 4258 D654 8122 BBE6 231F 4691 CFF5 A73F 311C).
+Types: deb
+URIs: https://download.opensuse.org/repositories/home:/duxlabs-dev:/dux-repo/Debian_13/
+Suites: /
+Signed-By: /etc/apt/keyrings/duxlabs.gpg
+
+Types: deb
+URIs: https://download.opensuse.org/repositories/home:/duxlabs-dev:/dms/Debian_13/
+Suites: /
+Signed-By: /etc/apt/keyrings/duxlabs.gpg

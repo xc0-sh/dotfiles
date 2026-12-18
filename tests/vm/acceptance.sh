@@ -107,15 +107,15 @@ if [ "$desktop" != --desktop ]; then
     echo 'BASE VM acceptance complete; desktop scripts are not part of this install.'
     exit 0
 fi
-for service in NetworkManager sddm; do systemctl is-active --quiet "$service"; done
+for service in NetworkManager greetd; do systemctl is-active --quiet "$service"; done
 if [ "$profile" = stable ]; then apt-cache policy hyprland | grep -q trixie-backports; fi
 as_user() {
     runuser -u "$user" -- env "XDG_RUNTIME_DIR=/run/user/$uid" \
         "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus" "$@"
 }
 pgrep -u "$uid" -x Hyprland >/dev/null
-pgrep -u "$uid" -x waybar >/dev/null
-pass 'actual unprivileged Hyprland and waybar processes'
+pgrep -u "$uid" -x dms >/dev/null
+pass 'actual unprivileged Hyprland and dms processes'
 as_user Hyprland --verify-config -c "$home/.config/hypr/hyprland.lua"
 pass 'installed native Lua configuration parses'
 instance=$(as_user hyprctl -j instances | jq -er '.[0].instance')
@@ -128,5 +128,5 @@ as_user busctl --user introspect org.freedesktop.portal.Desktop /org/freedesktop
 as_user systemctl --user is-active --quiet xdg-desktop-portal
 pass 'session D-Bus and activated desktop portal'
 git -C "$home/dotfiles" rev-parse HEAD
-dpkg-query -W hyprland sddm pipewire-audio xdg-desktop-portal-hyprland
+dpkg-query -W hyprland greetd dms dux-greeter kitty pipewire-audio xdg-desktop-portal-hyprland
 printf '\nVM acceptance complete. Physical-hardware checks remain separate.\n'

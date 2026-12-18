@@ -5,5 +5,4 @@
 awww         # wallpaper daemon (formerly swww)
 satty        # screenshot annotation
 hyprshot     # screenshot helper
-matugen      # colour scheme generator
 nerd-fonts   # JetBrainsMono Nerd Font, Symbols Nerd Font

@@ -28,9 +28,9 @@ class RegionalDefaultsTests(unittest.TestCase):
         self.assertEqual(exported["keyboard-configuration/variant"], "Norwegian")
 
     def test_post_install_desktop_defaults_do_not_revert_to_us_keyboard(self):
-        hypr = (ROOT / "config/desktop/hypr/hyprland.lua").read_text()
+        # The Hyprland keyboard layout is now DMS-owned (generated at `dms setup`);
+        # the only repo-staged keyboard default left is UWSM's env XKBLAYOUT.
         uwsm = (ROOT / "config/desktop/uwsm/env").read_text()
-        self.assertIn('kb_layout = os.getenv("XKB_DEFAULT_LAYOUT") or "no"', hypr)
         self.assertIn('${XKBLAYOUT:-no}', uwsm)
 
 

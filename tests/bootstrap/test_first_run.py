@@ -292,6 +292,134 @@ class FirstRunTests(FirstRunHarness, unittest.TestCase):
         self.assertNotIn('mokutil --import', script)
         self.assertNotIn('apt-get install nvidia-open', script)
 
+    def check_apt_policy_fixture(self, policy, *, targets="", keyring=None, ok=True):
+        policy_file = self.work / "apt-policy"
+        targets_file = self.work / "apt-targets"
+        policy_file.write_text(policy)
+        targets_file.write_text(targets)
+        if keyring is None:
+            keyring = self.work / "duxlabs.gpg"
+            shutil.copyfile(ROOT / "setup/system/duxlabs.gpg", keyring)
+        result = self.bash(
+            '''
+            REPO_ROOT=$1 keyring=$2 policy_file=$3 targets_file=$4
+            sudo() {
+                case "$1" in
+                    apt-cache) [[ $2 == policy ]] || return 99; cat "$policy_file" ;;
+                    apt-get) [[ $2 == indextargets ]] || return 99; cat "$targets_file" ;;
+                    test|cmp) "$@" ;;
+                    *) return 99 ;;
+                esac
+            }
+            if check_apt_origin_policy "$keyring"; then rc=0; else rc=1; fi
+            printf "rc=%s blocked=%s" "$rc" "$BLOCKED"
+            ''',
+            ROOT, keyring, policy_file, targets_file,
+        )
+        if ok:
+            self.assertIn("rc=0 blocked=0", result.stdout, result.stdout + result.stderr)
+        else:
+            self.assertIn("rc=1 blocked=1", result.stdout, result.stdout + result.stderr)
+        return result
+
+    def test_apt_origin_gate_allows_debian_and_pinned_dux_obs_but_rejects_third_party(self):
+        debian_only = (
+            "Package files:\n"
+            " 100 /var/lib/dpkg/status\n"
+            "     release a=now\n"
+            " 100 https://deb.debian.org/debian trixie-backports/main amd64 Packages\n"
+            "     release o=Debian Backports,a=stable-backports,n=trixie-backports,l=Debian Backports,c=main,b=amd64\n"
+            "     origin deb.debian.org\n"
+            " 500 https://security.debian.org/debian-security trixie-security/main amd64 Packages\n"
+            "     release v=13,o=Debian,a=stable-security,n=trixie-security,l=Debian-Security,c=main,b=amd64\n"
+            "     origin security.debian.org\n"
+            " 500 https://deb.debian.org/debian trixie-updates/main amd64 Packages\n"
+            "     release v=13-updates,o=Debian,a=stable-updates,n=trixie-updates,l=Debian,c=main,b=amd64\n"
+            "     origin deb.debian.org\n"
+            " 500 https://deb.debian.org/debian trixie/main amd64 Packages\n"
+            "     release v=13.8,o=Debian,a=stable,n=trixie,l=Debian,c=main,b=amd64\n"
+            "     origin deb.debian.org\n"
+        )
+        self.check_apt_policy_fixture(debian_only)
+
+        keyring = self.work / "duxlabs.gpg"
+        shutil.copyfile(ROOT / "setup/system/duxlabs.gpg", keyring)
+        dux_policy = debian_only + (
+            " 500 https://download.opensuse.org/repositories/home:/duxlabs-dev:/dms/Debian_13  Packages\n"
+            "     release o=obs://build.opensuse.org/home:duxlabs-dev:dms/Debian_13,n=Debian_13,l=home:duxlabs-dev:dms,c=\n"
+            "     origin download.opensuse.org\n"
+            " 500 https://download.opensuse.org/repositories/home:/duxlabs-dev:/dux-repo/Debian_13  Packages\n"
+            "     release o=obs://build.opensuse.org/home:duxlabs-dev:dux-repo/Debian_13,n=Debian_13,l=home:duxlabs-dev:dux-repo,c=\n"
+            "     origin download.opensuse.org\n"
+        )
+        dux_targets = (
+            "Identifier: Packages\n"
+            "Origin: Debian\n"
+            "Repo-URI: https://deb.debian.org/debian/\n\n"
+            "Identifier: Packages\n"
+            "Origin: obs://build.opensuse.org/home:duxlabs-dev:dms/Debian_13\n"
+            f"Signed-By: {keyring}\n"
+            "Repo-URI: https://download.opensuse.org/repositories/home:/duxlabs-dev:/dms/Debian_13/\n\n"
+            "Identifier: Packages\n"
+            "Origin: obs://build.opensuse.org/home:duxlabs-dev:dux-repo/Debian_13\n"
+            f"Signed-By: {keyring}\n"
+            "Repo-URI: https://download.opensuse.org/repositories/home:/duxlabs-dev:/dux-repo/Debian_13/\n"
+        )
+        self.check_apt_policy_fixture(dux_policy, targets=dux_targets, keyring=keyring)
+
+        rejected_policies = (
+            debian_only + (
+                " 500 https://developer.download.nvidia.com/compute/cuda/repos/debian13/x86_64  Packages\n"
+                "     release o=NVIDIA,n=debian13,l=NVIDIA CUDA,c=\n"
+                "     origin developer.download.nvidia.com\n"
+            ),
+            debian_only + (
+                " 500 https://developer.download.nvidia.com/compute/cuda/repos/debian13/x86_64  Packages\n"
+                "     release c=\n"
+                "     origin developer.download.nvidia.com\n"
+            ),
+            debian_only + (
+                " 500 https://download.opensuse.org/repositories/home:/other-user:/repo/Debian_13  Packages\n"
+                "     release o=obs://build.opensuse.org/home:other-user:repo/Debian_13,n=Debian_13,l=home:other-user:repo,c=\n"
+                "     origin download.opensuse.org\n"
+            ),
+            debian_only + (
+                " 500 https://evil.example.invalid/dux  Packages\n"
+                "     release o=obs://build.opensuse.org/home:duxlabs-dev:dms/Debian_13,n=Debian_13,l=home:duxlabs-dev:dms,c=\n"
+                "     origin evil.example.invalid\n"
+            ),
+        )
+        for bad_policy in rejected_policies:
+            with self.subTest(policy=bad_policy.splitlines()[-2]):
+                self.check_apt_policy_fixture(bad_policy, targets=dux_targets, keyring=keyring, ok=False)
+
+        # Unsigned, HTTP, wrong-keyring, missing-key, or symlinked-key Dux configs must block.
+        for bad_targets in (
+            dux_targets.replace(f"Signed-By: {keyring}\n", ""),
+            dux_targets.replace(f"Signed-By: {keyring}", "Signed-By: /etc/apt/keyrings/other.gpg"),
+            dux_targets.replace("https://download.opensuse.org", "http://download.opensuse.org"),
+            dux_targets.replace("home:/duxlabs-dev:/dms", "home:/other-user:/dms"),
+        ):
+            with self.subTest(targets=bad_targets):
+                self.check_apt_policy_fixture(dux_policy, targets=bad_targets, keyring=keyring, ok=False)
+
+        tampered_key = self.work / "tampered.gpg"
+        tampered_key.write_bytes(b"not-the-pinned-duxlabs-key")
+        self.check_apt_policy_fixture(
+            dux_policy,
+            targets=dux_targets.replace(str(keyring), str(tampered_key)),
+            keyring=tampered_key,
+            ok=False,
+        )
+        symlink_key = self.work / "symlink.gpg"
+        symlink_key.symlink_to(keyring)
+        self.check_apt_policy_fixture(
+            dux_policy,
+            targets=dux_targets.replace(str(keyring), str(symlink_key)),
+            keyring=symlink_key,
+            ok=False,
+        )
+
 
 class ArchiveSafetyTests(FirstRunHarness, unittest.TestCase):
     def archive(self, entries):

@@ -1,0 +1,8 @@
+# Dux/DMS desktop — the operator's Hyprland desktop, same stack as loki — from the
+# signed Dux OBS repo (home:duxlabs-dev). See setup/system/duxlabs.sources.
+dms
+dux-greeter
+dux-search
+matugen
+dgop
+quickshell

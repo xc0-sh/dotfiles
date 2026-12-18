@@ -1,4 +1,4 @@
-# Debian + Wayland + Hyprland
+# Debian + Wayland + Hyprland — Dux/DMS desktop (the operator's desktop, same as loki)
 
 Two-stage installation for the operator's Debian workstations:
 
@@ -7,18 +7,36 @@ Two-stage installation for the operator's Debian workstations:
    public repository and run its configuration scripts. No desktop bootstrap
    runs inside the installer and no deploy key is baked into the ISO.
 
-The desktop is a clean Debian configuration, not a claim that the complete Arch
-rice, every cosmetic helper or every hardware-specific service has been ported.
-The preserved Arch setup is [xc0-sh/arch-dotfiles](https://github.com/xc0-sh/arch-dotfiles).
+The desktop is the operator's **Dux/DMS** stack — Hyprland + Dux (`dms`, `dux-greeter`,
+`dux-search`, `matugen`, `dgop`) from the signed Dux OBS repo, with **greetd + dms-greeter**
+as the login manager and `kitty` as the terminal — the same desktop as loki, now the
+default for every xCloud host. It is not a claim that the complete Arch rice or every
+hardware-specific service has been ported. The preserved Arch setup is
+[xc0-sh/arch-dotfiles](https://github.com/xc0-sh/arch-dotfiles).
 
 ## Profiles
 
 | Target | Debian suite | Desktop source | Hardware acceptance |
 |---|---|---|---|
-| loki | testing (currently forky) | Debian testing Hyprland | Intel/Yoga/Wi-Fi checks required on hardware |
-| baldr | 13/trixie | targeted trixie-backports Hyprland | laptop checks required |
-| thor | 13/trixie | targeted trixie-backports Hyprland | separate NVIDIA/driver review required; preserve its data disk |
-| Generic PCs and QEMU | stable or testing | matching Debian repositories | UEFI VM evidence is recorded separately |
+| loki | 13/trixie | Dux/DMS + trixie-backports | Intel/Yoga/Wi-Fi checks required on hardware |
+| baldr | 13/trixie | Dux/DMS + trixie-backports | laptop checks required |
+| thor | 13/trixie | Dux/DMS + trixie-backports | separate NVIDIA/driver review required; preserve its data disk |
+| Generic PCs and QEMU | 13/trixie | Dux/DMS + trixie-backports | UEFI VM evidence is recorded separately |
+
+The Dux repo publishes a `Debian_13` (trixie) target only, so every Stage-2 desktop
+host (`loki`, `baldr`, `thor`, `generic`, `qemu`, and the `stable` alias) runs on
+Debian 13 (`trixie`); `--profile testing` (`forky`) is preserved as a profile name
+with an explicit preflight guard that refuses execution until upstream publishes a
+`forky` Dux target (and refuses `loki`/`thor`/`baldr` as host/suite mismatches).
+Stage-1 `iso/hosts.json` retains its Schema-3 base-only `testing`/`stable` artifact
+bindings separately from Stage-2 desktop bootstrap until a separate Stage-1 schema
+revision moves `loki`'s base ISO to `stable`.
+
+The desktop session is native Wayland (Hyprland); only `hyprland uwsm
+xdg-desktop-portal-hyprland hyprland-guiutils` (plus `libxkbcommon0` ABI helpers)
+come from `trixie-backports`, while the Dux stack (`dms dux-greeter dux-search
+matugen dgop quickshell`) comes from the signed Dux OBS `Debian_13` repo (`quickshell`
+is taken from Dux OBS so its `libcpptrace` ABI matches `libdux-qt-runtime0`).
 
 Stable installs must not promote the entire backports suite or replace the
 stable kernel/audio stack as an accidental consequence of installing Hyprland.
@@ -71,10 +89,12 @@ post-install work.
 - `FIRST-RUN.sh` is the Thor post-install orchestrator in that exact reviewed
   checkout. It stages a user-selected signed xccode release, runs the existing
   desktop bootstrap's dry-run before apply, and refuses to proceed until the
-  Snapper APT hook and manually prepared, signed NVIDIA 595 stack are ready.
-  It does not install drivers, enroll MOK, toggle NVIDIA APT sources, or handle
-  provider secrets. Install xccode before adding the NVIDIA repository; after
-  manual driver/MOK preparation use `--no-xccode` for the desktop stage.
+  Snapper APT hook, an APT origin set limited to Debian `trixie`/backports plus
+  the pinned Dux OBS repository (signed by `duxlabs.gpg`), and the manually
+  prepared, signed NVIDIA 595 stack are ready. It does not install drivers,
+  enroll MOK, toggle NVIDIA APT sources, or handle provider secrets. Install
+  xccode before adding the NVIDIA repository; after manual driver/MOK preparation
+  use `--no-xccode` for the desktop stage.
 - An explicitly separate `vm-test` mode may embed throwaway secrets, but only a
   QEMU VM with its designated virtual disk can use it. Never publish those ISOs.
 
@@ -156,8 +176,8 @@ kernel/module mismatch. The testing profile upgrades the clean base before stage
 
 ```text
 iso/               netinst repack, preseed, exact-target safeguards, Ventoy copy
-setup/             idempotent Debian desktop/bootstrap, package profiles
-config/            clean desktop configuration
+setup/             idempotent Debian desktop/bootstrap (Dux/DMS + greetd), package profiles
+config/            desktop configuration the repo stages (DMS owns hypr/ and kitty/)
 tests/iso/         installer safety and failure regression tests
 tests/bootstrap/   bootstrap/config regression tests
 tests/vm/          real libvirt install/session checks

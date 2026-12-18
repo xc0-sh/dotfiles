@@ -1,0 +1,14 @@
+# Keep non-allowlisted OBS packages (ghostty, niri, toolchains, etc.) below Debian
+# trixie's 500 default, block unstable *-git snapshots, and allow only the Dux stack
+# and its libdux-qt-runtime0/libcpptrace runtime (matching Dux's quickshell build).
+Package: *
+Pin: origin download.opensuse.org
+Pin-Priority: 100
+
+Package: *-git
+Pin: origin download.opensuse.org
+Pin-Priority: -1
+
+Package: dms dux-greeter dms-greeter dux-search danksearch dux-gop dgop matugen quickshell libdux-qt-runtime0 libcpptrace
+Pin: origin download.opensuse.org
+Pin-Priority: 500

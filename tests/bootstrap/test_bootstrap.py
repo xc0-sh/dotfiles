@@ -1,7 +1,6 @@
 """Deterministic, unprivileged tests. Never run bootstrap against the host."""
 
 import configparser
-import json
 import os
 from pathlib import Path
 import subprocess
@@ -54,6 +53,7 @@ class BootstrapTests(unittest.TestCase):
             result = subprocess.run([shell, str(BOOTSTRAP), "--help"], text=True, capture_output=True)
             self.assertEqual(result.returncode, 0)
             self.assertIn("--profile PROFILE --user USER", result.stdout)
+            self.assertIn("13/trixie", result.stdout)
 
     def test_bad_arguments(self):
         cases = [[], ["--profile", "generic"], ["--profile", "../loki", "--user", "alice"],
@@ -61,30 +61,46 @@ class BootstrapTests(unittest.TestCase):
                  ["--profile", "generic", "--user", "alice;id"], ["--profile"], ["--user"],
                  ["--profile", "qemu", "--profile", "loki", "--user", "alice"],
                  ["--profile", "qemu", "--user", "alice", "--nvidia-prepared"],
+                 ["--profile", "loki", "--user", "alice", "--nvidia-prepared"],
                  ["--profile", "qemu", "--user", "alice", "--unknown"]]
         for case in cases:
             with self.subTest(args=case):
                 self.bash('parse_args "$@"', *case, ok=False)
 
-    def test_profiles_map_to_fixed_codenames(self):
+    def test_all_host_profiles_map_to_trixie(self):
         for profile in ("loki", "thor", "baldr", "generic", "qemu"):
-            result = self.bash('parse_args --profile "$1" --user alice; printf "%s" "$SUITE"', profile)
-            self.assertEqual(result.stdout, "forky" if profile == "loki" else "trixie")
+            result = self.bash('parse_args --profile "$1" --user marius; printf "%s" "$SUITE"', profile)
+            self.assertEqual(result.stdout, "trixie")
 
-    def test_profile_aliases_derive_host_without_changing_it(self):
-        for alias, host, profile, suite in (("testing", "loki", "loki", "forky"),
-                                             ("testing", "vm-test", "testing", "forky"),
+    def test_profile_aliases_derive_host_and_enforce_host_suite_guard(self):
+        for alias, host, profile, suite in (("stable", "loki", "loki", "trixie"),
                                              ("stable", "baldr", "baldr", "trixie"),
                                              ("stable", "vm-test", "generic", "trixie"),
-                                             ("stable", "thor", "thor", "trixie")):
+                                             ("stable", "thor", "thor", "trixie"),
+                                             ("testing", "vm-test", "testing", "forky")):
             with self.subTest(alias=alias, host=host):
                 result = self.bash('host=$2; hostname() { echo "$host"; }; '
                                    'if [[ $host == thor ]]; then extra=--nvidia-prepared; else extra=""; fi; '
                                    'parse_args --profile "$1" --user marius ${extra:+"$extra"}; '
                                    'printf "%s %s" "$PROFILE" "$SUITE"', alias, host)
                 self.assertEqual(result.stdout, f"{profile} {suite}")
-        self.bash('hostname() { echo loki; }; parse_args --profile stable --user marius', ok=False)
-        self.bash('hostname() { echo thor; }; parse_args --profile testing --user marius', ok=False)
+        for trixie_host in ("loki", "thor", "baldr"):
+            with self.subTest(trixie_host=trixie_host):
+                result = self.bash(
+                    'host=$1; hostname() { echo "$host"; }; parse_args --profile testing --user marius',
+                    trixie_host, ok=False,
+                )
+                self.assertIn(f"{trixie_host} requires the stable (trixie) profile", result.stderr)
+
+    def test_forky_suite_is_explicitly_guarded_in_preflight_and_configure_apt(self):
+        for call in (
+            'hostname() { echo vm-test; }; parse_args --profile testing --user marius; check_suite_support',
+            'hostname() { echo vm-test; }; id() { echo 0; }; parse_args --profile testing --user marius; preflight',
+            'PROFILE=testing SUITE=forky DRY_RUN=1; configure_apt',
+        ):
+            with self.subTest(call=call):
+                result = self.bash(call, ok=False)
+                self.assertIn("Debian 13 (trixie) only", result.stderr)
 
     def test_thor_requires_acknowledgement_and_prepared_debian_driver(self):
         self.bash('PROFILE=thor; check_nvidia_preparation', ok=False)
@@ -93,32 +109,32 @@ class BootstrapTests(unittest.TestCase):
 
     def test_debian_suite_guard(self):
         fixtures = [("debian", "trixie", "13", "generic", True),
-                    ("debian", "forky", "", "loki", True),
-                    ("arch", "", "", "loki", False), ("ubuntu", "trixie", "13", "generic", False),
+                    ("debian", "trixie", "13.8", "loki", True),
+                    ("arch", "", "", "loki", False),
+                    ("ubuntu", "trixie", "13", "generic", False),
                     ("debian", "forky", "", "generic", False),
-                    ("debian", "trixie", "13", "loki", False),
+                    ("debian", "forky", "", "loki", False),
                     ("debian", "trixie", "12", "generic", False)]
         for os_id, codename, version, profile, ok in fixtures:
             with self.subTest(os_id=os_id, codename=codename, profile=profile):
                 path = self.os_release(f'ID="{os_id}"\nVERSION_CODENAME={codename}\nVERSION_ID="{version}"\n')
-                self.bash('parse_args --profile "$1" --user alice; check_os_release "$2"', profile, path, ok=ok)
+                self.bash('parse_args --profile "$1" --user marius; check_os_release "$2"', profile, path, ok=ok)
 
     def test_os_release_is_not_executed(self):
         marker = self.work / "executed"
-        path = self.os_release(f'ID=$(touch {marker})\nVERSION_CODENAME=forky\n')
-        self.bash('SUITE=forky; check_os_release "$1"', path, ok=False)
+        path = self.os_release(f'ID=$(touch {marker})\nVERSION_CODENAME=trixie\nVERSION_ID=13\n')
+        self.bash('SUITE=trixie; check_os_release "$1"', path, ok=False)
         self.assertFalse(marker.exists())
 
     def test_normal_user_validation_and_bad_homes(self):
-        home = self.work / "alice"
+        home = self.work / "marius"
         home.mkdir()
-        # Stub the passwd record and stat only; no host account is changed.
-        prefix = 'TARGET_USER=alice; getent() { printf "alice:x:%s:1000::%s:/bin/bash\\n" "$uid" "$home"; }; stat() { printf "%s\\n" "$owner"; }; '
+        prefix = 'TARGET_USER=marius; getent() { printf "marius:x:%s:1001::%s:/bin/bash\\n" "$uid" "$home"; }; stat() { printf "%s\\n" "$owner"; }; '
         for uid, owner, valid in ((1000, 1000, True), (1001, 1001, True), (0, 0, False), (999, 999, False),
-                                  (65534, 65534, False), (1000, 0, False)):
+                                  (65534, 65534, False), (1001, 0, False)):
             with self.subTest(uid=uid, owner=owner):
                 self.bash('uid=$1; owner=$2; home=$3; ' + prefix + 'check_user', uid, owner, home, ok=valid)
-        self.bash('uid=1000; owner=1000; home=/; ' + prefix + 'check_user', ok=False)
+        self.bash('uid=1001; owner=1001; home=/; ' + prefix + 'check_user', ok=False)
 
     def test_stock_ifupdown_and_wifi_are_read_only(self):
         path = self.work / "interfaces"
@@ -140,52 +156,85 @@ class BootstrapTests(unittest.TestCase):
             self.assertNotIn("/private/path", result.stdout + result.stderr)
             self.assertEqual(path.read_text(), text)
 
-    def test_package_selection_is_scoped(self):
+    def test_package_selection_is_scoped_for_dux_desktop(self):
         for profile in ("loki", "generic", "thor"):
-            args = ["--profile", profile, "--user", "alice"]
+            args = ["--profile", profile, "--user", "marius"]
             if profile == "thor":
                 args.append("--nvidia-prepared")
             result = self.bash('parse_args "$@"; plan_packages; printf "%s\\n" "${INSTALL_PACKAGES[@]}"', *args)
             packages = result.stdout.splitlines()
             self.assertEqual(len(packages), len(set(packages)))
-            self.assertIn("pipewire-audio", packages)
-            self.assertIn("xwayland", packages)
+            for expected in ("greetd", "kitty", "pipewire-audio", "xwayland",
+                             "hyprland/trixie-backports", "uwsm/trixie-backports",
+                             "xdg-desktop-portal-hyprland/trixie-backports",
+                             "hyprland-guiutils/trixie-backports",
+                             "dms", "dux-greeter", "dux-search", "matugen", "dgop", "quickshell"):
+                self.assertIn(expected, packages)
+            self.assertNotIn("quickshell/trixie-backports", packages)
             self.assertEqual("power-profiles-daemon" in packages, profile == "loki")
-            self.assertEqual("hyprland/trixie-backports" in packages, profile != "loki")
-            selected = [p.split("/")[0] for p in packages if "/" in p]
-            self.assertNotIn("pipewire-audio", selected)
+            selected_backports = [p.split("/")[0] for p in packages if "/" in p]
+            self.assertEqual(selected_backports, ["hyprland", "uwsm", "xdg-desktop-portal-hyprland", "hyprland-guiutils"])
+            self.assertNotIn("pipewire-audio", selected_backports)
             self.assertFalse(any(p.startswith("linux-image") or p.startswith("nvidia") for p in packages))
 
     def test_malformed_package_entries_rejected(self):
         path = self.work / "packages"
-        for text in ("--allow-unauthenticated\n", "foot unexpected\n", "$(id)\n", "foot/trixie-backports\n", "# empty\n"):
+        for text in ("--allow-unauthenticated\n", "kitty unexpected\n", "$(id)\n", "kitty/trixie-backports\n", "# empty\n"):
             path.write_text(text)
             self.bash('load_packages "$1" COMMON_PACKAGES', path, ok=False)
 
-    def test_apt_suite_guard_rejects_mixed_repositories(self):
-        good = ('release a=now\nrelease o=Debian,a=stable,n=trixie,l=Debian\n'
-                'release o=Debian,a=stable-security,n=trixie-security\n'
-                'release o=Debian Backports,a=stable-backports,n=trixie-backports\n')
-        self.bash('SUITE=trixie; check_apt_suites <<< "$1"', good)
-        for bad in (good + 'release o=Debian,n=sid\n', good + 'release o=Unknown,n=trixie\n', 'release a=now\n'):
-            self.bash('SUITE=trixie; check_apt_suites <<< "$1"', bad, ok=False)
-        self.bash('SUITE=forky; check_apt_suites <<< "$1"', good, ok=False)
+    def test_apt_suite_guard_allows_dux_obs_and_rejects_unapproved_repositories(self):
+        debian_and_dux = (
+            '     release a=now\n'
+            '     release o=Debian,a=stable,n=trixie,l=Debian\n'
+            '     origin deb.debian.org\n'
+            '     release o=Debian,a=stable-security,n=trixie-security\n'
+            '     origin security.debian.org\n'
+            '     release o=Debian Backports,a=stable-backports,n=trixie-backports\n'
+            '     origin deb.debian.org\n'
+            '     release o=obs://build.opensuse.org/home:duxlabs-dev:dms/Debian_13,n=Debian_13,l=home:duxlabs-dev:dms,c=\n'
+            '     origin download.opensuse.org\n'
+            '     release o=obs://build.opensuse.org/home:duxlabs-dev:dux-repo/Debian_13,n=Debian_13,l=home:duxlabs-dev:dux-repo,c=\n'
+            '     origin download.opensuse.org\n'
+        )
+        self.bash('SUITE=trixie; check_apt_suites <<< "$1"', debian_and_dux)
+        bad_inputs = (
+            debian_and_dux + '     release o=Debian,n=sid\n',
+            debian_and_dux + '     release o=NVIDIA,n=debian13\n',
+            debian_and_dux + '     release c=\n     origin developer.download.nvidia.com\n',
+            debian_and_dux + '     release o=obs://build.opensuse.org/home:other-user:pkg/Debian_13,n=Debian_13\n     origin download.opensuse.org\n',
+            debian_and_dux.replace('origin download.opensuse.org', 'origin evil.example.invalid', 1),
+            '     release a=now\n',
+        )
+        for bad in bad_inputs:
+            with self.subTest(bad=bad.splitlines()[-1]):
+                self.bash('SUITE=trixie; check_apt_suites <<< "$1"', bad, ok=False)
+        self.bash('SUITE=forky; check_apt_suites <<< "$1"', debian_and_dux, ok=False)
 
     def test_dry_run_fixture_cannot_execute_mutations(self):
-        # Source functions and explicitly substitute ONLY host preflight/keyring.
-        # This is not execution of bootstrap on Arch or any other real host.
         marker = self.work / "mutated"
         fixture = self.os_release('ID=debian\nVERSION_CODENAME=trixie\nVERSION_ID=13\n')
-        result = self.bash('fixture=$1; marker=$2; '
-                           'preflight() { check_os_release "$fixture"; }; '
-                           'archive_keyring() { echo /fixture/debian-keyring.gpg; }; '
-                           'apt-get() { touch "$marker"; }; '
-                           'runuser() { touch "$marker"; }; systemctl() { touch "$marker"; }; '
-                           'main --profile generic --user alice --dry-run', fixture, marker)
-        self.assertIn("hyprland/trixie-backports", result.stdout)
-        self.assertIn("dry-run complete; nothing changed", result.stdout)
-        self.assertFalse(marker.exists())
-        self.assertNotIn("-t trixie-backports", result.stdout)
+        for profile in ("generic", "loki"):
+            with self.subTest(profile=profile):
+                result = self.bash(
+                    'fixture=$1; marker=$2; profile=$3; '
+                    'preflight() { check_suite_support; check_os_release "$fixture"; }; '
+                    'archive_keyring() { echo /fixture/debian-keyring.gpg; }; '
+                    'apt-get() { touch "$marker"; }; '
+                    'groupadd() { touch "$marker"; }; useradd() { touch "$marker"; }; usermod() { touch "$marker"; }; '
+                    'install() { touch "$marker"; }; '
+                    'runuser() { touch "$marker"; }; systemctl() { touch "$marker"; }; '
+                    'main --profile "$profile" --user marius --dry-run',
+                    fixture, marker, profile,
+                )
+                self.assertIn("hyprland/trixie-backports", result.stdout)
+                self.assertIn("dms", result.stdout)
+                self.assertIn("dux-greeter", result.stdout)
+                self.assertIn("greetd.service", result.stdout)
+                self.assertEqual("power-profiles-daemon.service" in result.stdout, profile == "loki")
+                self.assertIn("dry-run complete; nothing changed", result.stdout)
+                self.assertFalse(marker.exists())
+                self.assertNotIn("-t trixie-backports", result.stdout)
 
     def test_failed_apt_update_does_not_continue(self):
         trace = self.work / "trace"
@@ -279,7 +328,6 @@ class BootstrapTests(unittest.TestCase):
                     self.assertEqual((saved / "data").read_text(), "keep")
                 else:
                     self.assertEqual(str(saved.readlink()), "missing-user-target")
-                # Isolate the second fixture without deleting unrelated test data.
                 self.work = self.work / "next"
                 self.work.mkdir()
 
@@ -301,14 +349,33 @@ class BootstrapTests(unittest.TestCase):
         self.bash('system_file "$1" "$2"', source, parent / "config", ok=False)
         self.assertEqual(list(outside.iterdir()), [])
 
-    def test_backports_preferences_are_narrow_and_include_exact_abi_helpers(self):
-        text = (ROOT / "setup/system/backports.pref").read_text()
-        records = [r for r in text.split("\n\n") if "Package:" in r]
+    def test_backports_and_dux_preferences_are_narrow_and_coherent(self):
+        backports = (ROOT / "setup/system/backports.pref").read_text()
+        records = [r for r in backports.split("\n\n") if "Package:" in r]
         broad = [r for r in records if "Package: *\n" in r]
         self.assertEqual(len(broad), 1)
         self.assertIn("Pin-Priority: 100", broad[0])
-        self.assertNotIn("Pin-Priority: 500", text)
-        self.assertIn("Package: libxkbcommon0 libxkbcommon-x11-0 libxkbregistry0", text)
+        self.assertNotIn("Pin-Priority: 500", backports)
+        self.assertIn("Package: hyprland uwsm xdg-desktop-portal-hyprland hyprland-guiutils", backports)
+        self.assertIn("Package: libxkbcommon0 libxkbcommon-x11-0 libxkbregistry0", backports)
+        self.assertNotIn("hypridle", backports)
+        self.assertNotIn("hyprlock", backports)
+
+        dux_pref = (ROOT / "setup/system/dux-pin.pref").read_text()
+        self.assertIn("Package: *\nPin: origin download.opensuse.org\nPin-Priority: 100", dux_pref)
+        self.assertIn("Package: *-git\nPin: origin download.opensuse.org\nPin-Priority: -1", dux_pref)
+        for pkg in ("dms", "dux-greeter", "dux-search", "matugen", "dgop", "quickshell", "libdux-qt-runtime0", "libcpptrace"):
+            self.assertIn(pkg, dux_pref)
+
+    def test_dux_sources_and_greetd_config_are_pinned_and_have_no_autologin(self):
+        sources = (ROOT / "setup/system/duxlabs.sources").read_text()
+        self.assertEqual(sources.count("Signed-By: /etc/apt/keyrings/duxlabs.gpg"), 2)
+        self.assertNotIn("http://", sources)
+        self.assertTrue((ROOT / "setup/system/duxlabs.gpg").is_file())
+        greetd = (ROOT / "setup/system/greetd-config.toml").read_text()
+        self.assertIn('command = "/usr/bin/dms-greeter --command hyprland --cache-dir /var/cache/dms-greeter"', greetd)
+        self.assertIn('user = "greeter"', greetd)
+        self.assertNotIn("initial_session", greetd)
 
     def test_config_manifest_and_autostart_are_consistent(self):
         manifest = [line for line in (ROOT / "config/manifest.txt").read_text().splitlines()
@@ -322,8 +389,6 @@ class BootstrapTests(unittest.TestCase):
             desktop.read(entry)
             self.assertEqual(desktop["Desktop Entry"]["OnlyShowIn"], "Hyprland;")
             self.assertTrue(desktop["Desktop Entry"]["Exec"])
-        bar = json.loads((ROOT / "config/desktop/waybar/config.jsonc").read_text())
-        self.assertIn("tray", bar["modules-right"])
 
 
 if __name__ == "__main__":

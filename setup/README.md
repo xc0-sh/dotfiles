@@ -7,8 +7,8 @@ and its operator-supplied password must already exist. No desktop configuration
 is baked into the ISO or applied from its late command.
 
 ```sh
-sudo sh /opt/xc0/dotfiles/setup/bootstrap.sh --profile testing --user marius --dry-run
-sudo sh /opt/xc0/dotfiles/setup/bootstrap.sh --profile testing --user marius
+sudo sh /opt/xc0/dotfiles/setup/bootstrap.sh --profile stable --user marius --dry-run
+sudo sh /opt/xc0/dotfiles/setup/bootstrap.sh --profile stable --user marius
 ```
 
 Standalone interface:
@@ -20,14 +20,20 @@ bootstrap.sh --help
 
 - Both `--profile` and `--user` are required. The user must already exist, have a
   normal login UID and a real, absolute home directory. Root is not a login user.
-- `loki` requires Debian testing (`forky`). `thor`, `baldr`, `generic`, and `qemu`
-  require Debian 13 (`trixie`); their Hyprland stack uses `trixie-backports`.
-  Bootstrap does **not** upgrade between Debian suites or configure NVIDIA drivers.
+- All host profiles (`loki`, `thor`, `baldr`, `generic`, `qemu`) require Debian 13
+  (`trixie`): the Dux/DMS desktop is published for `Debian_13` only (no
+  testing/forky target yet). The Hyprland base uses `trixie-backports`; the Dux
+  packages use the signed Dux OBS repo. `loki` additionally installs laptop
+  power-profile extras (`packages/loki.txt`). Bootstrap does **not** upgrade
+  between Debian suites or configure NVIDIA drivers.
 - Manual invocation through `sh` is supported:
   `sudo sh /opt/xc0/dotfiles/setup/bootstrap.sh --profile "$PROFILE" --user marius`.
-  `testing` selects forky (laptop extras only on hostname `loki`); `stable` selects
-  trixie and derives `thor`/`baldr` from the hostname, otherwise `generic`.
-  Known host/suite mismatches are refused. Both aliases still validate os-release.
+  `stable` selects `trixie` and derives `loki`, `thor`, or `baldr` from the
+  hostname, otherwise `generic`. `testing` is preserved as an explicit `forky`
+  profile name: on `loki`, `thor`, or `baldr` it is refused as a host/suite
+  mismatch, and on any other host preflight explicitly refuses `forky` until
+  upstream publishes a `forky` Dux repository. Both aliases still validate
+  `os-release`.
 - `thor` additionally requires `--nvidia-prepared` and an already-installed Debian
   `nvidia-driver` package. This acknowledges separate driver/kernel preparation;
   it is not a claim that the physical machine or GPU has been validated.
@@ -53,62 +59,62 @@ the repository-root `FIRST-RUN.sh` as `marius`:
 The check requires a working root Snapper configuration and APT hook. Thor's
 595 NVIDIA branch pin, open DKMS module, Secure Boot MOK enrollment, and reboot
 remain manual hardware steps; the script verifies them but does not perform them.
-The desktop bootstrap also validates APT origins against its Debian-only policy;
-if NVIDIA's third-party repository is still visible to `apt-cache policy`, the
-script stops rather than relaxing that policy or toggling the repository.
+The desktop bootstrap validates APT origins against Debian plus the pinned Dux OBS
+repository; any other third-party repository (such as NVIDIA's) visible to
+`apt-cache policy` still stops the script rather than being silently tolerated.
 It installs xccode only from an explicit signed release selected at run time,
 after authenticated `gh` download and an out-of-band-confirmed signing-key
 fingerprint. Install xccode before adding the NVIDIA repository, as the host
 install order specifies. xccode provider secrets remain operator-entered. The
 desktop bootstrap still has its own dry-run and explicit apply confirmation.
 After manual NVIDIA preparation, rerun with `--no-xccode`; if its NVIDIA APT
-source is visible to `apt-cache policy`, prepare the approved temporary
-Debian-only package transaction manually and rerun. FIRST-RUN never disables
-or edits repository definitions.
+source is visible to `apt-cache policy`, prepare the approved Debian/Dux-only
+APT configuration manually and rerun. FIRST-RUN never disables or edits
+repository definitions.
 
 ## Package policy and session
 
-Only signed Debian apt repositories are used. Before installation, apt's loaded
-origin/codename metadata must match this profile's Debian base, updates, security,
-and (for trixie only) backports. Mixed sid/testing/stable and third-party origins
-are rejected. Base installation owns the base/security sources; this script does not replace
-them or run a distribution/full upgrade. An apt update warning/failure is fatal;
-installation uses `--no-install-recommends --no-remove` and never suppresses an
-apt/dpkg failure.
+Signed Debian repositories plus the pinned Dux OBS repository are used. Before
+installation, apt's loaded origin/codename metadata must match this profile's Debian
+base, updates, security, backports, and the `home:duxlabs-dev` OBS origin (signed by
+the bundled `duxlabs.gpg`). Any other origin (including other OBS projects or
+NVIDIA's repository) is rejected. Base installation owns the base/security sources;
+this script does not replace them or run a distribution/full upgrade. An apt update
+warning/failure is fatal; installation uses `--no-install-recommends --no-remove`
+and never suppresses an apt/dpkg failure.
 
-On trixie, only `hyprland`, `hypridle`, `hyprlock`,
-`xdg-desktop-portal-hyprland`, and `uwsm` are explicitly selected as
-`PACKAGE/trixie-backports`. Their persistent preference is 990. The required
-`libxkbcommon0` / matching X11 helper and `libxkbregistry0` ABI dependencies are
-also preferred at 990:
-Hyprland 0.55.2 needs >=1.12.3 while trixie supplies 1.7. All other backports stay
-at 100, not 500. This does not backport PipeWire, replace the kernel, add a foreign
-architecture, or change GPU drivers. On loki the normal forky repository is used;
-only that laptop profile installs `power-profiles-daemon`.
+Only `hyprland`, `uwsm`, `xdg-desktop-portal-hyprland`, and `hyprland-guiutils`
+are selected from `trixie-backports` (persistent preference 990; `libxkbcommon0`
+and matching ABI deps are also preferred at 990). The Dux desktop — `dms`,
+`dux-greeter`, `dux-search`, `matugen`, `dgop`, `quickshell` — comes from the Dux
+OBS `Debian_13` repo (`packages/dux.txt`). `quickshell` is taken from Dux OBS
+rather than `trixie-backports` so its `libcpptrace` ABI matches `libdux-qt-runtime0`
+(backports `quickshell` depends on conflicting `libcpptrace1`); `dux-pin.pref`
+keeps non-allowlisted OBS packages at priority 100 and blocks `*-git` snapshots
+at `-1`. This does not backport PipeWire, replace the kernel, add a foreign
+architecture, or change GPU drivers.
 
-`packages/common.txt` is a deliberately reduced core: Foot, Fuzzel, Waybar, Mako,
-Thunar, Firefox ESR, Xwayland, Qt Wayland support, NetworkManager and its applet,
-Bluetooth/Blueman, PipeWire, polkit, GTK/Hyprland portals, fonts and clipboard /
-screenshot tools. No Rust/compiler stack, Quickshell or downloaded rice binaries.
+`packages/common.txt` is a deliberately reduced core: greetd, Kitty, Thunar,
+Firefox ESR, Xwayland, Qt Wayland support, NetworkManager and its applet,
+Bluetooth/Blueman, PipeWire, polkit, GTK/Hyprland portals, fonts and
+clipboard/screenshot tools. No Rust/compiler stack or downloaded rice binaries.
 `packages/upstream.txt` lists **deferred**, not installed, cosmetic extras.
 
-SDDM's packaged Maui graphical greeter authenticates the real user through PAM.
-There is no default password or autologin. Only its greeter uses Xorg; the offered
-desktop is the native Wayland `Hyprland (xc0, UWSM)` session. The lightweight Maui
-theme avoids pulling the Debian Breeze theme's Plasma dependency tree. Explicit
-`xserver-xorg-core` and `xserver-xorg-input-libinput` packages provide the greeter
-backend even with recommends disabled. Its root-owned launcher
-starts UWSM and the user's explicit Lua configuration. UWSM owns the session
-environment, portal activation, native graphical-session units and XDG autostart
-lifecycle; bootstrap never runs
-`systemctl --user` as root or connects to a user's existing bus. A rescue login
-remains on Ctrl+Alt+F2. See [the configuration guide](../config/README.md).
+greetd + `dms-greeter` is the login manager (vt 7), running as a dedicated
+unprivileged `greeter` account with a private `/var/cache/dms-greeter`. It
+authenticates the real user through PAM; there is no default password or autologin.
+The offered session is native Wayland Hyprland. DMS owns the Hyprland and Kitty
+configuration (`dms setup headless --compositor hyprland --terminal kitty`), and UWSM
+owns the session environment, portal activation, native graphical-session units and
+XDG autostart lifecycle; bootstrap never runs `systemctl --user` as root or connects
+to a user's existing bus. A rescue login remains on Ctrl+Alt+F2. See
+[the configuration guide](../config/README.md).
 
 The exact session filename is `xc0-hyprland.desktop`, installed in
-`/usr/local/share/xc0-desktop/wayland-sessions/`. SDDM's configured Wayland session
-directory contains that UWSM launcher, not an unmanaged upstream launcher. A
-**temporary VM-only** acceptance override may use `Session=xc0-hyprland.desktop`;
-bootstrap itself never writes an `[Autologin]` section or a default password.
+`/usr/share/wayland-sessions/` (and staged in
+`/usr/local/share/xc0-desktop/wayland-sessions/`) — a UWSM launcher, not an
+unmanaged upstream launcher. Bootstrap never configures greetd autologin or a
+default password.
 
 ## Network handoff (next reboot, not during script execution)
 

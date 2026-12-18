@@ -11,7 +11,7 @@ STAGED_CONFIG=/usr/local/share/xc0-desktop
 PROFILE='' TARGET_USER='' SUITE='' TARGET_HOME='' TARGET_UID='' TARGET_GID=''
 DRY_RUN=0 NVIDIA_PREPARED=0 STEP=preflight POLICY_DIR='' VERIFY_DIR='' LOG_FILE=''
 BACKUP_DIR='' POLICY_ACTIVE=0 POLICY_PATH=/usr/sbin/policy-rc.d
-COMMON_PACKAGES=() HYPR_PACKAGES=() EXTRA_PACKAGES=() INSTALL_PACKAGES=()
+COMMON_PACKAGES=() HYPR_PACKAGES=() DUX_PACKAGES=() EXTRA_PACKAGES=() INSTALL_PACKAGES=()
 
 log() { printf 'xc0-bootstrap: %s\n' "$*"; }
 die() { log "ERROR stage=$STEP: $*${LOG_FILE:+ (log: $LOG_FILE)}" >&2; exit 1; }
@@ -21,8 +21,9 @@ usage() {
 Usage: bootstrap.sh --profile PROFILE --user USER [--dry-run] [--nvidia-prepared]
        bootstrap.sh --help
 
-Profiles: testing, stable (hostname-aware aliases), or explicit:
-          loki (testing/forky); thor, baldr, generic, qemu (13/trixie).
+Profiles: stable, testing (hostname-aware aliases), or explicit:
+          loki, thor, baldr, generic, qemu (13/trixie);
+          testing (forky — guarded/refused while Dux/DMS is Debian 13 only).
 USER must already exist; no passwords, sudo rules or SSH keys are created.
 --dry-run          Root-only preflight and operation plan; no changes or log file.
 --nvidia-prepared  Thor only: acknowledge separately prepared Debian NVIDIA stack.
@@ -51,24 +52,25 @@ parse_args() {
         testing)
             host_name=$(hostname); host_name=${host_name%%.*}
             case $host_name in
-                thor|baldr) die "$host_name requires the stable profile" ;;
-                loki) PROFILE=loki ;;
+                loki|thor|baldr) die "$host_name requires the stable (trixie) profile" ;;
             esac
             SUITE=forky ;;
         stable)
             host_name=$(hostname); host_name=${host_name%%.*}
             case $host_name in
-                loki) die 'loki requires the testing profile' ;;
-                thor|baldr) PROFILE=$host_name ;;
+                loki|thor|baldr) PROFILE=$host_name ;;
                 *) PROFILE=generic ;;
             esac
             SUITE=trixie ;;
-        loki) SUITE=forky ;;
-        thor|baldr|generic|qemu) SUITE=trixie ;;
+        loki|thor|baldr|generic|qemu) SUITE=trixie ;;
         *) die 'explicit --profile must be testing, stable, loki, thor, baldr, generic or qemu' ;;
     esac
     [[ $TARGET_USER =~ ^[a-z_][a-z0-9_-]{0,31}$ && $TARGET_USER != root ]] || die 'invalid --user (root is not a desktop user)'
     [[ $NVIDIA_PREPARED == 0 || $PROFILE == thor ]] || die '--nvidia-prepared is only valid with --profile thor'
+}
+
+check_suite_support() {
+    [[ $SUITE == trixie ]] || die "Dux/DMS desktop packages are published for Debian 13 (trixie) only; profile $PROFILE (suite $SUITE) is unsupported until upstream publishes a $SUITE target"
 }
 
 check_os_release() {
@@ -121,17 +123,14 @@ check_nvidia_preparation() {
 
 preflight() {
     [[ $(id -u) == 0 ]] || die 'run as root in the installed Debian target (also for --dry-run)'
+    check_suite_support
     check_os_release /etc/os-release
     check_user
     check_nvidia_preparation
     local manager
     if [[ -e /etc/systemd/system/display-manager.service || -L /etc/systemd/system/display-manager.service ]]; then
         manager=$(readlink -f /etc/systemd/system/display-manager.service)
-        [[ $manager == */sddm.service ]] || die 'another display manager is configured; switch it explicitly before bootstrap'
-    fi
-    if [[ -s /etc/X11/default-display-manager ]]; then
-        read -r manager < /etc/X11/default-display-manager
-        [[ $manager == /usr/bin/sddm ]] || die 'another Debian display manager is selected'
+        case $manager in */greetd.service) ;; *) die 'another display manager is configured; switch it explicitly before bootstrap' ;; esac
     fi
     check_ifupdown /etc/network/interfaces
     if [[ -d /etc/network/interfaces.d ]] && [[ -n $(find /etc/network/interfaces.d -mindepth 1 -print -quit) ]]; then
@@ -163,6 +162,7 @@ plan_packages() {
     EXTRA_PACKAGES=()
     load_packages "$SCRIPT_DIR/packages/common.txt" COMMON_PACKAGES
     load_packages "$SCRIPT_DIR/packages/hyprland.txt" HYPR_PACKAGES
+    load_packages "$SCRIPT_DIR/packages/dux.txt" DUX_PACKAGES
     if [[ $PROFILE == loki ]]; then load_packages "$SCRIPT_DIR/packages/loki.txt" EXTRA_PACKAGES; fi
     INSTALL_PACKAGES=("${COMMON_PACKAGES[@]}" "${EXTRA_PACKAGES[@]}")
     local package
@@ -170,6 +170,7 @@ plan_packages() {
         if [[ $SUITE == trixie ]]; then INSTALL_PACKAGES+=("$package/trixie-backports")
         else INSTALL_PACKAGES+=("$package"); fi
     done
+    INSTALL_PACKAGES+=("${DUX_PACKAGES[@]}")
 }
 
 run() {
@@ -255,7 +256,7 @@ archive_keyring() {
 }
 
 configure_apt() {
-    [[ $SUITE == trixie ]] || return 0
+    check_suite_support
     local key source
     key=$(archive_keyring)
     if [[ $DRY_RUN == 1 ]]; then
@@ -267,24 +268,59 @@ configure_apt() {
         rm -f -- "$source"
     fi
     system_file "$SCRIPT_DIR/system/backports.pref" /etc/apt/preferences.d/xc0-backports
+    # Dux/DMS desktop (home:duxlabs-dev OBS) — the operator's Hyprland desktop,
+    # signed by the pinned duxlabs.gpg key. Debian_13 (trixie) target only.
+    if [[ $DRY_RUN == 1 ]]; then
+        log "install Dux signing key + signed duxlabs source"
+    else
+        system_file "$SCRIPT_DIR/system/duxlabs.gpg" /etc/apt/keyrings/duxlabs.gpg 0644
+        system_file "$SCRIPT_DIR/system/duxlabs.sources" /etc/apt/sources.list.d/duxlabs.sources
+    fi
+    system_file "$SCRIPT_DIR/system/dux-pin.pref" /etc/apt/preferences.d/xc0-dux
 }
 
 check_apt_suites() {
-    local line field origin codename base_found=0
+    local line trimmed field origin codename host base_found=0 expect_dux_host=0
     local -a fields
     while IFS= read -r line; do
-        [[ $line == *'release '* ]] || continue
+        trimmed=${line#"${line%%[![:space:]]*}"}
+        if [[ $trimmed == 'origin '* ]]; then
+            host=${trimmed#origin }
+            host=${host%%[[:space:]]*}
+            if (( expect_dux_host == 1 )); then
+                case $host in
+                    download.opensuse.org|build.opensuse.org) ;;
+                    *) die "unsupported host for Dux APT origin: $host" ;;
+                esac
+                expect_dux_host=0
+            else
+                case $host in
+                    *nvidia.com*|*opensuse.org*)
+                        die "unsupported third-party apt host: $host" ;;
+                esac
+            fi
+            continue
+        fi
+        [[ $trimmed == 'release '* ]] || continue
+        expect_dux_host=0
+        [[ $trimmed == 'release a=now' ]] && continue # installed dpkg/status
         origin='' codename=''
-        IFS=, read -r -a fields <<< "${line#*release }"
+        IFS=, read -r -a fields <<< "${trimmed#release }"
         for field in "${fields[@]}"; do
             case $field in o=*) origin=${field#o=} ;; n=*) codename=${field#n=} ;; esac
         done
-        [[ -n $origin || -n $codename ]] || continue # installed dpkg/status
         if [[ $origin == Debian && $codename == "$SUITE" ]]; then base_found=1; fi
         case "$origin/$codename" in
             "Debian/$SUITE"|"Debian/$SUITE-updates"|"Debian/$SUITE-security") ;;
-            'Debian Backports/trixie-backports') [[ $SUITE == trixie ]] || die 'backports configured on testing' ;;
-            *) die "unsupported apt origin/suite: $origin/$codename; prepare only this profile's signed Debian sources" ;;
+            'Debian Backports/trixie-backports')
+                [[ $SUITE == trixie ]] || die 'backports configured on testing' ;;
+            'obs://build.opensuse.org/home:duxlabs-dev:'*'/Debian_13/Debian_13'|\
+            'obs://build.opensuse.org/home:duxlabs-dev/'*'Debian_13'|\
+            'download.opensuse.org/'*'duxlabs'*'/Debian_13'|\
+            'home:duxlabs-dev'*'/Debian_13')
+                [[ $SUITE == trixie ]] || die 'Dux OBS repository requires Debian 13 (trixie)'
+                expect_dux_host=1 ;;
+            *) die "unsupported apt origin/suite: $origin/$codename; prepare only signed Debian $SUITE and pinned Dux OBS sources" ;;
         esac
     done
     [[ $base_found == 1 ]] || die "apt has no Debian $SUITE base index"
@@ -315,23 +351,36 @@ stage_config() {
     done < "$REPO_DIR/config/manifest.txt"
     system_file "$SCRIPT_DIR/link-config.sh" /usr/local/libexec/xc0-link-config 0755
     system_file "$SCRIPT_DIR/session.sh" /usr/local/bin/xc0-hyprland-session 0755
-    system_file "$SCRIPT_DIR/system/sddm.conf" /etc/sddm.conf.d/20-xc0.conf
-    system_file "$SCRIPT_DIR/system/default-display-manager" /etc/X11/default-display-manager
+    system_file "$SCRIPT_DIR/system/greetd-config.toml" /etc/greetd/config.toml
+    # dms-greeter runs as the dedicated 'greeter' account with a private cache dir.
+    if ! id greeter >/dev/null 2>&1; then
+        getent group greeter >/dev/null 2>&1 || run groupadd -r greeter
+        run useradd -r -g greeter -d /var/lib/greeter -s /bin/bash -c 'System Greeter' greeter
+    fi
+    local g
+    for g in video render input; do
+        if getent group "$g" >/dev/null 2>&1; then run usermod -aG "$g" greeter; fi
+    done
+    run install -d -o greeter -g greeter -m 0750 /var/lib/greeter
+    run install -d -o greeter -g greeter -m 2770 /var/cache/dms-greeter
     system_file "$SCRIPT_DIR/system/hyprland.desktop" "$STAGED_CONFIG/wayland-sessions/xc0-hyprland.desktop"
-    run install -d -m 0755 "$STAGED_CONFIG/xsessions"
+    system_file "$SCRIPT_DIR/system/hyprland.desktop" /usr/share/wayland-sessions/xc0-hyprland.desktop
     system_file "$SCRIPT_DIR/system/NetworkManager.conf" /etc/NetworkManager/conf.d/20-xc0-ifupdown.conf
     if [[ $DRY_RUN == 1 ]]; then
-        log 'verify Hyprland Lua as login user; link configs as login user (conflicts backed up)'
+        log 'generate DMS Hyprland/Kitty config and verify Hyprland Lua as login user; link configs as login user (conflicts backed up)'
         return
     fi
     local version
     version=$(dpkg-query -W -f='${Version}' hyprland)
-    dpkg --compare-versions "$version" ge 0.55.2 || die 'Hyprland Lua config needs version >= 0.55.2'
-    [[ -x /usr/libexec/polkit-mate-authentication-agent-1 && -s /etc/pam.d/hyprlock ]] || die 'Debian polkit agent / hyprlock PAM configuration missing'
+    dpkg --compare-versions "$version" ge 0.55.2 || die 'Hyprland config needs version >= 0.55.2'
     VERIFY_DIR=$(mktemp -d /var/tmp/xc0-verify.XXXXXXXX)
     chown "$TARGET_UID:$TARGET_GID" -- "$VERIFY_DIR"
+    # DMS owns the Hyprland/Kitty configuration: run its headless setup as the
+    # login user so it generates dms/*.lua, hyprland.lua and the Kitty theme.
     run runuser -u "$TARGET_USER" -- env -i HOME="$TARGET_HOME" PATH="$PATH" XDG_RUNTIME_DIR="$VERIFY_DIR" \
-        Hyprland --verify-config -c "$STAGED_CONFIG/desktop/hypr/hyprland.lua"
+        dms setup headless --compositor hyprland --terminal kitty --skip-existing
+    run runuser -u "$TARGET_USER" -- env -i HOME="$TARGET_HOME" PATH="$PATH" XDG_RUNTIME_DIR="$VERIFY_DIR" \
+        Hyprland --verify-config -c "$TARGET_HOME/.config/hypr/hyprland.lua"
     run runuser -u "$TARGET_USER" -- env -i HOME="$TARGET_HOME" PATH="$PATH" \
         /usr/local/libexec/xc0-link-config "$STAGED_CONFIG" "$TARGET_HOME"
     run runuser -u "$TARGET_USER" -- env -i HOME="$TARGET_HOME" PATH="$PATH" xdg-user-dirs-update
@@ -341,7 +390,7 @@ configure_services() {
     # Offline symlink operations only: no --now, reload, restart, ifdown or nmcli.
     # ifup@.service is udev's hotplug path; disabling networking alone is not enough.
     run systemctl --root=/ mask networking.service ifup@.service
-    run systemctl --root=/ enable NetworkManager.service bluetooth.service sddm.service
+    run systemctl --root=/ enable NetworkManager.service bluetooth.service greetd.service
     if [[ $PROFILE == loki ]]; then run systemctl --root=/ enable power-profiles-daemon.service; fi
     run systemctl --root=/ set-default graphical.target
 }
@@ -374,7 +423,7 @@ main() {
     if [[ $DRY_RUN == 0 ]]; then
         install -d -m 0750 /var/lib/xc0-bootstrap
         dpkg-query -W -f='${binary:Package}\t${Version}\n' > /var/lib/xc0-bootstrap/packages.tsv
-        apt-cache policy "${COMMON_PACKAGES[@]}" "${HYPR_PACKAGES[@]}" "${EXTRA_PACKAGES[@]}" > /var/lib/xc0-bootstrap/apt-policy.txt
+        apt-cache policy "${COMMON_PACKAGES[@]}" "${HYPR_PACKAGES[@]}" "${DUX_PACKAGES[@]}" "${EXTRA_PACKAGES[@]}" > /var/lib/xc0-bootstrap/apt-policy.txt
         printf 'profile=%s\nsuite=%s\nuser=%s\ncompleted=%s\n' "$PROFILE" "$SUITE" "$TARGET_USER" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > /var/lib/xc0-bootstrap/last-success
         log "complete; reboot when ready. Log: $LOG_FILE; preserved system files: $BACKUP_DIR"
     else log 'dry-run complete; nothing changed (package availability/config parsing need a real target run)'; fi

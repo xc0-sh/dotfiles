@@ -10,9 +10,11 @@ A failed base upgrade blocks completion instead of pretending success.
 
 After installation and first boot, clone this repository, check out the exact
 reviewed commit recorded in `/etc/xc0-next-steps`, and run the configuration
-scripts. Those scripts add targeted backports on the stable profile and install
-Hyprland/configuration. They are independently testable and can change without
-putting desktop settings or dependencies in the ISO.
+scripts. Those Stage-2 scripts target Debian 13 (`trixie`) on all hosts, adding
+targeted `trixie-backports` plus the signed Dux OBS `Debian_13` repository to
+install Hyprland, Dux/DMS, and greetd/`dms-greeter` (explicitly refusing `forky`
+until upstream publishes a `forky` Dux target). They are independently testable
+and can change without putting desktop settings or dependencies in the ISO.
 
 The release path is deliberately different from the disposable `vm-test` path:
 
@@ -206,12 +208,14 @@ a directory still reported as mounted.
 6. Read `/etc/xc0-next-steps`, clone the exact reviewed Git commit and run
    the host-specific post-install commands as `marius`:
    - **loki:** `sudo bash setup/bootstrap.sh --profile loki --user marius --dry-run`,
-     then the same command without `--dry-run` after reviewing its output.
+     then the same command without `--dry-run` after reviewing its output
+     (requires a Debian 13 `trixie` base; Stage-1 `testing`/`forky` base ISOs stop
+     at the base OS because Dux/DMS is `Debian_13`-only).
    - **thor:** `./FIRST-RUN.sh --check`. Resolve its Snapper, signed xccode
      release/key, and manual NVIDIA/MOK prerequisites before `--apply`. The script
      runs the existing desktop bootstrap dry-run first and never enrolls MOK or
      installs NVIDIA packages.
-   Select Hyprland at the display manager after that separate step completes.
+   Select Hyprland at greetd (`dms-greeter`) after that separate step completes.
 
 If provisioning blocks, inspect `/target/var/log/xc0-install.log` from an
 installer shell; in the installed system use `/var/log/xc0-install.log` and
