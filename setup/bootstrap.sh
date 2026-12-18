@@ -8,28 +8,44 @@ export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 REPO_DIR=${SCRIPT_DIR%/setup}
 STAGED_CONFIG=/usr/local/share/xc0-desktop
+DOTFILES_REPO=https://github.com/xcloud-gg/dotfiles.git
+DOTFILES_REF_DEFAULT=d05d2a25d4f1307675bb0af771f79e9b09b949b8
+DOTFILES_REF=''
+CHEZMOI_VERSION=2.75.0
+CHEZMOI_URL="https://github.com/twpayne/chezmoi/releases/download/v${CHEZMOI_VERSION}/chezmoi_${CHEZMOI_VERSION}_linux_amd64.tar.gz"
+CHEZMOI_SHA256=b98d9f3b398399417924a8f999b36a3bad6f970d0758897f7299abf437e18f84
 PROFILE='' TARGET_USER='' SUITE='' TARGET_HOME='' TARGET_UID='' TARGET_GID=''
 DRY_RUN=0 NVIDIA_PREPARED=0 STEP=preflight POLICY_DIR='' VERIFY_DIR='' LOG_FILE=''
 BACKUP_DIR='' POLICY_ACTIVE=0 POLICY_PATH=/usr/sbin/policy-rc.d
+TX_OLD_SRC='' TX_NEW_SRC='' TX_PARK_ROOT='' TX_PARK_OLD='' TX_BACKUP_SRC=''
+TX_ORIGINAL_EXISTS=0 TX_DONE=1
 COMMON_PACKAGES=() HYPR_PACKAGES=() DUX_PACKAGES=() EXTRA_PACKAGES=() INSTALL_PACKAGES=()
 
 log() { printf 'xc0-bootstrap: %s\n' "$*"; }
-die() { log "ERROR stage=$STEP: $*${LOG_FILE:+ (log: $LOG_FILE)}" >&2; exit 1; }
+die() { log "ERROR stage=${STEP:-preflight}: $*${LOG_FILE:+ (log: $LOG_FILE)}" >&2; exit 1; }
 
 usage() {
     cat <<'EOF'
-Usage: bootstrap.sh --profile PROFILE --user USER [--dry-run] [--nvidia-prepared]
+Usage: bootstrap.sh --profile PROFILE --user USER [--ref REF] [--dry-run] [--nvidia-prepared]
        bootstrap.sh --help
 
 Profiles: stable, testing (hostname-aware aliases), or explicit:
           loki, thor, baldr, generic, qemu (13/trixie);
           testing (forky — guarded/refused while Dux/DMS is Debian 13 only).
 USER must already exist; no passwords, sudo rules or SSH keys are created.
+--ref REF          xcloud-gg/dotfiles commit, tag or branch (default pinned commit).
 --dry-run          Root-only preflight and operation plan; no changes or log file.
 --nvidia-prepared  Thor only: acknowledge separately prepared Debian NVIDIA stack.
                    Requires nvidia-driver to be installed. Does NOT validate GPU.
 No suite upgrade, driver installation, service restart, autologin or reboot.
 EOF
+}
+
+validate_dotfiles_ref() {
+    local ref=$1
+    [[ $ref =~ ^[0-9A-Za-z._/-]{1,128}$ && $ref != -* && $ref != /* && $ref != */ &&
+       $ref != .* && $ref != *. && $ref != *..* && $ref != *//* && $ref != *.lock ]] ||
+        die "invalid dotfiles --ref: $ref"
 }
 
 parse_args() {
@@ -41,12 +57,17 @@ parse_args() {
             --user)
                 [[ $# -ge 2 && -z $TARGET_USER ]] || die 'supply --user once, with a value'
                 TARGET_USER=$2; shift 2 ;;
+            --ref|--dotfiles-ref)
+                [[ $# -ge 2 && -z $DOTFILES_REF ]] || die 'supply --ref once, with a value'
+                validate_dotfiles_ref "$2"
+                DOTFILES_REF=$2; shift 2 ;;
             --dry-run) DRY_RUN=1; shift ;;
             --nvidia-prepared) NVIDIA_PREPARED=1; shift ;;
             -h|--help) usage; exit 0 ;;
             *) die "unknown option: $1 (see --help)" ;;
         esac
     done
+    [[ -n $DOTFILES_REF ]] || DOTFILES_REF=$DOTFILES_REF_DEFAULT
     local host_name
     case $PROFILE in
         testing)
@@ -341,6 +362,213 @@ install_packages() {
     if [[ $DRY_RUN == 0 ]]; then restore_service_policy; fi
 }
 
+require_real_dir_or_absent() {
+    local path=$1
+    if [[ -e $path || -L $path ]]; then
+        [[ -d $path && ! -L $path ]] || die "existing $path is not a real directory; refusing to modify it"
+    fi
+}
+
+ensure_user_chezmoi() {
+    local home=$1 url=$2 expected_sha=$3 chezmoi_bin='' tmp_dir='' staged_bin=''
+    PATH="$home/.local/bin:$PATH"
+    export PATH
+    chezmoi_bin=$(command -v chezmoi 2>/dev/null || true)
+    if [[ -n $chezmoi_bin && -x $chezmoi_bin ]]; then
+        printf '%s\n' "$chezmoi_bin"
+        return 0
+    fi
+    [[ $(uname -m) == x86_64 ]] || die 'chezmoi is not preinstalled and pinned binary archive is linux/amd64 only'
+    tmp_dir=$(mktemp -d "$home/.local/share/chezmoi-bin.XXXXXXXX")
+    chmod 0700 -- "$tmp_dir"
+    if ! python3 - "$url" "$expected_sha" "$tmp_dir/chezmoi.tar.gz" "$tmp_dir/chezmoi" >&2 <<'PY'; then
+import hashlib, os, sys, tarfile, urllib.request
+url, expected, archive_path, out_path = sys.argv[1:5]
+with urllib.request.urlopen(url, timeout=120) as resp, open(archive_path, "wb") as out:
+    while True:
+        chunk = resp.read(65536)
+        if not chunk:
+            break
+        out.write(chunk)
+with open(archive_path, "rb") as fh:
+    actual = hashlib.sha256(fh.read()).hexdigest()
+if actual != expected:
+    raise SystemExit(f"chezmoi SHA256 mismatch: expected {expected}, got {actual}")
+with tarfile.open(archive_path, "r:gz") as tf:
+    member = tf.getmember("chezmoi")
+    if not member.isfile():
+        raise SystemExit("chezmoi archive member is not a regular file")
+    src = tf.extractfile(member)
+    if src is None:
+        raise SystemExit("cannot read chezmoi binary from archive")
+    with src, open(out_path, "wb") as dst:
+        dst.write(src.read())
+os.chmod(out_path, 0o755)
+PY
+        rm -rf -- "$tmp_dir"
+        die 'could not download and verify pinned chezmoi archive'
+    fi
+    staged_bin=$(mktemp "$home/.local/bin/.chezmoi.XXXXXXXX")
+    install -m 0755 -- "$tmp_dir/chezmoi" "$staged_bin"
+    mv -T -- "$staged_bin" "$home/.local/bin/chezmoi"
+    rm -rf -- "$tmp_dir"
+    printf '%s\n' "$home/.local/bin/chezmoi"
+}
+
+stage_verified_dotfiles() {
+    local repo=$1 ref=$2 target=$3 want='' local_head='' remote_sha=''
+    export GIT_NO_REPLACE_OBJECTS=1
+    git clone --quiet --no-checkout -- "$repo" "$target" || return 1
+    if [[ $ref =~ ^[0-9a-f]{40}$ ]]; then
+        want=$ref
+        git -C "$target" cat-file -e "$want^{commit}" 2>/dev/null || return 1
+    else
+        git -C "$target" fetch --quiet origin "$ref" || return 1
+        want=$(git -C "$target" rev-parse --verify "FETCH_HEAD^{commit}" 2>/dev/null) || return 1
+        remote_sha=$(git ls-remote "$repo" "refs/heads/$ref" "refs/tags/$ref" "refs/tags/$ref^{}" | awk '
+            $2 ~ /^refs\/heads\// { head = $1 }
+            $2 ~ /\^\{\}$/ { deref = $1 }
+            $2 ~ /^refs\/tags\// && $2 !~ /\^\{\}$/ { tag = $1 }
+            END {
+                if (head != "") print head
+                else if (deref != "") print deref
+                else if (tag != "") print tag
+            }
+        ')
+        [[ -n $remote_sha && $remote_sha == "$want" ]] || {
+            log "staged fetch $want != remote $ref ${remote_sha:-missing}" >&2
+            return 1
+        }
+    fi
+    if git -C "$target" show-ref --verify --quiet refs/remotes/origin/main &&
+       git -C "$target" merge-base --is-ancestor "$want" refs/remotes/origin/main 2>/dev/null; then
+        git -C "$target" checkout --quiet -B main "$want" || return 1
+    else
+        git -C "$target" checkout --quiet --detach "$want" || return 1
+    fi
+    local_head=$(git -C "$target" rev-parse HEAD 2>/dev/null) || return 1
+    [[ $local_head == "$want" ]] || {
+        log "staged checkout $local_head != expected $want" >&2
+        return 1
+    }
+    [[ -d $target/.git && -x $target/dot_local/bin/executable_xcloud-dots ]] || {
+        log "staged dotfiles missing .git or executable xcloud-dots helper" >&2
+        return 1
+    }
+    log "staged verified dotfiles $local_head"
+}
+
+restore_dotfiles_source() {
+    local ok=1
+    if [[ -d $TX_PARK_OLD ]]; then
+        rm -rf -- "$TX_OLD_SRC" || ok=0
+        mv -- "$TX_PARK_OLD" "$TX_OLD_SRC" || ok=0
+    elif [[ $TX_ORIGINAL_EXISTS == 0 ]]; then
+        rm -rf -- "$TX_OLD_SRC" || ok=0
+    elif [[ ! -e $TX_OLD_SRC && ! -L $TX_OLD_SRC ]]; then
+        if [[ -d $TX_BACKUP_SRC ]]; then
+            cp -a -- "$TX_BACKUP_SRC" "$TX_OLD_SRC" || ok=0
+        else
+            ok=0
+        fi
+    fi
+    if [[ -n $TX_NEW_SRC && $TX_NEW_SRC != "$TX_OLD_SRC" ]]; then
+        rm -rf -- "$TX_NEW_SRC" 2>/dev/null || true
+    fi
+    if [[ $ok == 1 ]]; then
+        rm -rf -- "$TX_PARK_ROOT" 2>/dev/null || true
+        return 0
+    fi
+    log "ERROR: chezmoi source restoration failed; backup retained at $TX_BACKUP_SRC and parked source at $TX_PARK_OLD" >&2
+    return 1
+}
+
+cleanup_dotfiles_transaction() {
+    if [[ $TX_DONE == 0 ]]; then
+        restore_dotfiles_source || log "MANUAL RECOVERY REQUIRED: restore chezmoi source from $TX_BACKUP_SRC" >&2
+        TX_DONE=1
+    fi
+}
+
+rollback_dotfiles_and_die() {
+    TX_DONE=1
+    trap - EXIT INT TERM
+    if restore_dotfiles_source; then
+        die "$1; previous chezmoi source restored"
+    else
+        die "$1; RESTORATION FAILED — manual recovery from $TX_BACKUP_SRC or $TX_PARK_OLD"
+    fi
+}
+
+apply_user_dotfiles() {
+    local home=$1 repo=$2 ref=$3 chezmoi_url=${4:-$CHEZMOI_URL} chezmoi_sha=${5:-$CHEZMOI_SHA256}
+    local chezmoi_bin='' staged_new='' old_src='' park_root=''
+    [[ $(id -u) -ne 0 ]] || die 'apply_user_dotfiles must run as the target login user, never root'
+    [[ -d $home && ! -L $home && $home == /* && $home != / ]] || die "invalid target home: $home"
+    require_real_dir_or_absent "$home/.config"
+    require_real_dir_or_absent "$home/.local"
+    require_real_dir_or_absent "$home/.local/bin"
+    require_real_dir_or_absent "$home/.local/share"
+    old_src=$home/.local/share/chezmoi
+    require_real_dir_or_absent "$old_src"
+    mkdir -p -m 0700 -- "$home/.local" "$home/.local/bin" "$home/.local/share"
+    chezmoi_bin=$(ensure_user_chezmoi "$home" "$chezmoi_url" "$chezmoi_sha")
+    [[ -n $chezmoi_bin && -x $chezmoi_bin ]] || die "chezmoi not executable: ${chezmoi_bin:-missing}"
+    staged_new=$(mktemp -d "$home/.local/share/chezmoi.new.XXXXXXXX")
+    chmod 0700 -- "$staged_new"
+    if ! stage_verified_dotfiles "$repo" "$ref" "$staged_new"; then
+        rm -rf -- "$staged_new"
+        die 'could not stage verified dotfiles; existing chezmoi source untouched'
+    fi
+    # Chezmoi source transaction: restore $HOME/.local/share/chezmoi on any
+    # replacement, apply, or theme failure, and on INT/TERM/EXIT mid-transaction.
+    park_root=$(mktemp -d "$home/.local/share/chezmoi.park.XXXXXXXX")
+    chmod 0700 -- "$park_root"
+    require_real_dir_or_absent "$old_src"
+    TX_OLD_SRC=$old_src
+    TX_NEW_SRC=$staged_new
+    TX_PARK_ROOT=$park_root
+    TX_PARK_OLD=$park_root/old
+    TX_BACKUP_SRC=$park_root/backup
+    TX_ORIGINAL_EXISTS=0
+    if [[ -d $old_src && ! -L $old_src ]]; then TX_ORIGINAL_EXISTS=1; fi
+    TX_DONE=0
+    trap 'cleanup_dotfiles_transaction' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    if [[ $TX_ORIGINAL_EXISTS == 1 ]]; then
+        cp -a -- "$TX_OLD_SRC" "$TX_BACKUP_SRC" || rollback_dotfiles_and_die 'could not back up existing chezmoi source'
+        mv -- "$TX_OLD_SRC" "$TX_PARK_OLD" || rollback_dotfiles_and_die 'could not park existing chezmoi source'
+    fi
+    mv -- "$TX_NEW_SRC" "$TX_OLD_SRC" || rollback_dotfiles_and_die 'could not install staged dotfiles'
+    if ! HOME="$home" PATH="$home/.local/bin:$PATH" "$chezmoi_bin" \
+        --source "$TX_OLD_SRC" --destination "$home" apply --force --no-tty; then
+        rollback_dotfiles_and_die 'chezmoi apply failed; live files partially changed by apply are NOT rolled back automatically'
+    fi
+    if ! HOME="$home" PATH="$home/.local/bin:$PATH" \
+        "$TX_OLD_SRC/dot_local/bin/executable_xcloud-dots" theme green; then
+        rollback_dotfiles_and_die 'xcloud-dots theme green failed'
+    fi
+    TX_DONE=1
+    trap - EXIT INT TERM
+    rm -rf -- "$TX_PARK_ROOT"
+}
+
+run_apply_user_dotfiles() {
+    log "+ runuser -u $TARGET_USER -- apply_user_dotfiles $TARGET_HOME $DOTFILES_REPO $DOTFILES_REF"
+    [[ $DRY_RUN == 0 ]] || return 0
+    runuser -u "$TARGET_USER" -- env -i HOME="$TARGET_HOME" USER="$TARGET_USER" LOGNAME="$TARGET_USER" PATH="$PATH" STEP="$STEP" \
+        /bin/bash -s -- "$TARGET_HOME" "$DOTFILES_REPO" "$DOTFILES_REF" "$CHEZMOI_URL" "$CHEZMOI_SHA256" <<EOF
+set -Eeuo pipefail
+LOG_FILE=''
+TX_OLD_SRC='' TX_NEW_SRC='' TX_PARK_ROOT='' TX_PARK_OLD='' TX_BACKUP_SRC=''
+TX_ORIGINAL_EXISTS=0 TX_DONE=1
+$(declare -f log die require_real_dir_or_absent ensure_user_chezmoi stage_verified_dotfiles \
+    restore_dotfiles_source cleanup_dotfiles_transaction rollback_dotfiles_and_die apply_user_dotfiles)
+apply_user_dotfiles "\$@" < /dev/null
+EOF
+}
+
 stage_config() {
     local relative
     system_file "$REPO_DIR/config/manifest.txt" "$STAGED_CONFIG/manifest.txt"
@@ -367,7 +595,7 @@ stage_config() {
     system_file "$SCRIPT_DIR/system/hyprland.desktop" /usr/share/wayland-sessions/xc0-hyprland.desktop
     system_file "$SCRIPT_DIR/system/NetworkManager.conf" /etc/NetworkManager/conf.d/20-xc0-ifupdown.conf
     if [[ $DRY_RUN == 1 ]]; then
-        log 'generate DMS Hyprland/Kitty config and verify Hyprland Lua as login user; link configs as login user (conflicts backed up)'
+        log "generate DMS Hyprland/Kitty base, apply $DOTFILES_REPO@$DOTFILES_REF (chezmoi + xcloud-dots theme green), verify Hyprland Lua, and link configs as login user (conflicts backed up)"
         return
     fi
     local version
@@ -375,10 +603,11 @@ stage_config() {
     dpkg --compare-versions "$version" ge 0.55.2 || die 'Hyprland config needs version >= 0.55.2'
     VERIFY_DIR=$(mktemp -d /var/tmp/xc0-verify.XXXXXXXX)
     chown "$TARGET_UID:$TARGET_GID" -- "$VERIFY_DIR"
-    # DMS owns the Hyprland/Kitty configuration: run its headless setup as the
-    # login user so it generates dms/*.lua, hyprland.lua and the Kitty theme.
+    # Run DMS headless setup first so DMS generates dms/*.lua and palette targets,
+    # then apply xcloud-gg/dotfiles via chezmoi and pin the #00FF00 green theme.
     run runuser -u "$TARGET_USER" -- env -i HOME="$TARGET_HOME" PATH="$PATH" XDG_RUNTIME_DIR="$VERIFY_DIR" \
         dms setup headless --compositor hyprland --terminal kitty --skip-existing
+    run_apply_user_dotfiles
     run runuser -u "$TARGET_USER" -- env -i HOME="$TARGET_HOME" PATH="$PATH" XDG_RUNTIME_DIR="$VERIFY_DIR" \
         Hyprland --verify-config -c "$TARGET_HOME/.config/hypr/hyprland.lua"
     run runuser -u "$TARGET_USER" -- env -i HOME="$TARGET_HOME" PATH="$PATH" \

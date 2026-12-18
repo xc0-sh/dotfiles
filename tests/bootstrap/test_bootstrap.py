@@ -1,9 +1,13 @@
 """Deterministic, unprivileged tests. Never run bootstrap against the host."""
 
 import configparser
+import hashlib
+import io
+import json
 import os
 from pathlib import Path
 import subprocess
+import tarfile
 import tempfile
 import unittest
 
@@ -384,11 +388,258 @@ class BootstrapTests(unittest.TestCase):
                   for p in (ROOT / "config/desktop").rglob("*") if p.is_file()}
         self.assertEqual(len(manifest), len(set(manifest)))
         self.assertEqual(set(manifest), actual)
+        self.assertIn("uwsm/env-hyprland", manifest)
+        self.assertNotIn("uwsm/env", manifest)
         for entry in (ROOT / "config/desktop/autostart").glob("*.desktop"):
             desktop = configparser.ConfigParser(interpolation=None)
             desktop.read(entry)
             self.assertEqual(desktop["Desktop Entry"]["OnlyShowIn"], "Hyprland;")
             self.assertTrue(desktop["Desktop Entry"]["Exec"])
+
+    def dotfiles_repo_fixture(self, *, name="dotfiles-origin", theme_exit=0):
+        repo = self.work / name
+        repo.mkdir()
+        (repo / "dot_config/hypr").mkdir(parents=True)
+        (repo / "dot_config/kitty").mkdir(parents=True)
+        (repo / "dot_config/uwsm").mkdir(parents=True)
+        (repo / "dot_local/bin").mkdir(parents=True)
+        (repo / "dot_config/hypr/hyprland.lua").write_text('-- operator hyprland\nactive_border = "rgb(00ff00)"\n')
+        (repo / "dot_config/kitty/kitty.conf").write_text("include dank-theme.conf\n")
+        (repo / "dot_config/uwsm/env").write_text("export QT_QPA_PLATFORMTHEME=qt6ct\n")
+        helper = repo / "dot_local/bin/executable_xcloud-dots"
+        helper.write_text(
+            "#!/bin/sh\nset -eu\n"
+            'if [ "${1:-}" = theme ] && [ "${2:-}" = green ]; then\n'
+            f"  if [ {theme_exit} -ne 0 ]; then exit {theme_exit}; fi\n"
+            '  mkdir -p "$HOME/.config/dms"\n'
+            '  printf \'{"currentThemeName":"dynamic","matugenSeedColor":"#00FF00"}\\n\' > "$HOME/.config/dms/settings.json"\n'
+            "  exit 0\n"
+            "fi\nexit 2\n"
+        )
+        helper.chmod(0o755)
+        git_env = {
+            **os.environ,
+            "GIT_AUTHOR_NAME": "Test",
+            "GIT_AUTHOR_EMAIL": "test@example.invalid",
+            "GIT_COMMITTER_NAME": "Test",
+            "GIT_COMMITTER_EMAIL": "test@example.invalid",
+        }
+        subprocess.run(["git", "-C", str(repo), "init", "-q", "-b", "main"], check=True, env=git_env)
+        subprocess.run(["git", "-C", str(repo), "add", "."], check=True, env=git_env)
+        subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "initial"], check=True, env=git_env)
+        sha = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "HEAD"],
+            check=True, text=True, capture_output=True, env=git_env,
+        ).stdout.strip()
+        return repo, sha
+
+    def install_fake_chezmoi(self, home, *, fail=False):
+        bin_dir = home / ".local/bin"
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        script = bin_dir / "chezmoi"
+        script.write_text(
+            "#!/bin/sh\nset -eu\n"
+            'src="" dest=""\n'
+            'while [ "$#" -gt 0 ]; do\n'
+            '  case "$1" in\n'
+            '    --source) src=$2; shift 2 ;;\n'
+            '    --destination) dest=$2; shift 2 ;;\n'
+            '    apply|--force|--no-tty) shift ;;\n'
+            '    *) exit 99 ;;\n'
+            '  esac\n'
+            'done\n'
+            'mkdir -p "$dest/.config/hypr" "$dest/.config/kitty" "$dest/.config/uwsm"\n'
+            'cp "$src/dot_config/hypr/hyprland.lua" "$dest/.config/hypr/hyprland.lua"\n'
+            + ("exit 17\n" if fail else
+               'cp "$src/dot_config/kitty/kitty.conf" "$dest/.config/kitty/kitty.conf"\n'
+               'cp "$src/dot_config/uwsm/env" "$dest/.config/uwsm/env"\n')
+        )
+        script.chmod(0o755)
+        return script
+
+    def test_dotfiles_ref_defaults_to_pinned_commit_and_validates_overrides(self):
+        result = self.bash('parse_args --profile loki --user marius; printf "%s" "$DOTFILES_REF"')
+        self.assertRegex(result.stdout, r"^[0-9a-f]{40}$")
+        for flag in ("--ref", "--dotfiles-ref"):
+            result = self.bash('parse_args --profile loki --user marius "$1" main; printf "%s" "$DOTFILES_REF"', flag)
+            self.assertEqual(result.stdout, "main")
+        for bad in (
+            ["--profile", "loki", "--user", "marius", "--ref"],
+            ["--profile", "loki", "--user", "marius", "--ref", "main", "--ref", "other"],
+            ["--profile", "loki", "--user", "marius", "--ref", "-upload-pack"],
+            ["--profile", "loki", "--user", "marius", "--ref", "a..b"],
+            ["--profile", "loki", "--user", "marius", "--ref", "refs/heads/main.lock"],
+            ["--profile", "loki", "--user", "marius", "--ref", "main;id"],
+        ):
+            with self.subTest(bad=bad):
+                self.bash('parse_args "$@"', *bad, ok=False)
+
+    def test_ensure_user_chezmoi_verifies_pinned_sha256_from_archive(self):
+        home = self.work / "home"
+        (home / ".local/bin").mkdir(parents=True)
+        (home / ".local/share").mkdir(parents=True)
+        archive = self.work / "chezmoi.tar.gz"
+        payload = b"#!/bin/sh\necho fake-chezmoi\n"
+        with tarfile.open(archive, "w:gz") as tar:
+            info = tarfile.TarInfo("chezmoi")
+            info.size = len(payload)
+            info.mode = 0o755
+            tar.addfile(info, io.BytesIO(payload))
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        url = archive.as_uri()
+
+        self.bash(
+            'PATH=/usr/bin:/bin; ensure_user_chezmoi "$1" "$2" "$3"',
+            home, url, "0" * 64, ok=False,
+        )
+        self.assertFalse((home / ".local/bin/chezmoi").exists())
+
+        result = self.bash(
+            'uname() { echo x86_64; }; PATH=/usr/bin:/bin; ensure_user_chezmoi "$1" "$2" "$3"',
+            home, url, digest,
+        )
+        self.assertEqual(result.stdout.strip(), str(home / ".local/bin/chezmoi"))
+        self.assertTrue(os.access(home / ".local/bin/chezmoi", os.X_OK))
+
+    def test_apply_user_dotfiles_applies_repo_pins_green_theme_and_is_idempotent_with_linker(self):
+        repo, sha = self.dotfiles_repo_fixture()
+        home = self.work / "marius"
+        (home / ".config/hypr").mkdir(parents=True)
+        (home / ".config/uwsm").mkdir(parents=True)
+        (home / ".config/hypr/hyprland.lua").write_text("-- default dms config\n")
+        (home / ".config/uwsm/env-hyprland").write_text("original user keyboard\n")
+        self.install_fake_chezmoi(home)
+
+        staged = self.work / "staged"
+        (staged / "desktop/uwsm").mkdir(parents=True)
+        (staged / "desktop/uwsm/env-hyprland").write_text('export XKB_DEFAULT_LAYOUT="${XKBLAYOUT:-no}"\n')
+        (staged / "manifest.txt").write_text("uwsm/env-hyprland\n")
+
+        for ref in (sha, "main"):
+            self.bash('apply_user_dotfiles "$1" "$2" "$3"', home, repo, ref)
+            self.bash('link_config "$1" "$2"', staged, home, source=LINKER)
+
+        self.assertIn('rgb(00ff00)', (home / ".config/hypr/hyprland.lua").read_text())
+        self.assertIn("QT_QPA_PLATFORMTHEME=qt6ct", (home / ".config/uwsm/env").read_text())
+        self.assertFalse((home / ".config/uwsm/env").is_symlink())
+        self.assertTrue((home / ".config/uwsm/env-hyprland").is_symlink())
+        self.assertEqual((home / ".config/uwsm/env-hyprland.xc0-backup").read_text(), "original user keyboard\n")
+        self.assertFalse((home / ".config/uwsm/env-hyprland.xc0-backup.1").exists())
+        settings = json.loads((home / ".config/dms/settings.json").read_text())
+        self.assertEqual(settings["matugenSeedColor"], "#00FF00")
+        self.assertEqual(
+            subprocess.run(
+                ["git", "-C", str(home / ".local/share/chezmoi"), "rev-parse", "HEAD"],
+                check=True, text=True, capture_output=True,
+            ).stdout.strip(),
+            sha,
+        )
+        self.assertEqual(list((home / ".local/share").glob("chezmoi.new.*")), [])
+        self.assertEqual(list((home / ".local/share").glob("chezmoi.park.*")), [])
+
+    def test_apply_user_dotfiles_rolls_back_chezmoi_source_on_failure(self):
+        repo, sha = self.dotfiles_repo_fixture()
+        # Case 1: no prior chezmoi source; failed chezmoi apply leaves no ~/.local/share/chezmoi.
+        home_fresh = self.work / "fresh"
+        home_fresh.mkdir()
+        self.install_fake_chezmoi(home_fresh, fail=True)
+        self.bash('apply_user_dotfiles "$1" "$2" "$3"', home_fresh, repo, sha, ok=False)
+        self.assertFalse((home_fresh / ".local/share/chezmoi").exists())
+        self.assertEqual(list((home_fresh / ".local/share").glob("chezmoi.*")), [])
+
+        # Case 2: pre-existing chezmoi source is restored on failed clone/ref, failed apply, or failed theme step.
+        home_existing = self.work / "existing"
+        old_src = home_existing / ".local/share/chezmoi"
+        old_src.mkdir(parents=True)
+        (old_src / "marker.txt").write_text("keep-previous-source\n")
+
+        self.install_fake_chezmoi(home_existing, fail=False)
+        self.bash('apply_user_dotfiles "$1" "$2" "$3"', home_existing, repo, "f" * 40, ok=False)
+        self.assertEqual((old_src / "marker.txt").read_text(), "keep-previous-source\n")
+
+        self.install_fake_chezmoi(home_existing, fail=True)
+        self.bash('apply_user_dotfiles "$1" "$2" "$3"', home_existing, repo, sha, ok=False)
+        self.assertEqual((old_src / "marker.txt").read_text(), "keep-previous-source\n")
+        self.assertEqual(list((home_existing / ".local/share").glob("chezmoi.park.*")), [])
+
+        bad_theme_repo, bad_theme_sha = self.dotfiles_repo_fixture(name="dotfiles-bad-theme", theme_exit=9)
+        self.install_fake_chezmoi(home_existing, fail=False)
+        self.bash('apply_user_dotfiles "$1" "$2" "$3"', home_existing, bad_theme_repo, bad_theme_sha, ok=False)
+        self.assertEqual((old_src / "marker.txt").read_text(), "keep-previous-source\n")
+
+    def test_apply_user_dotfiles_refuses_root_and_symlinked_user_dirs(self):
+        repo, sha = self.dotfiles_repo_fixture()
+        home = self.work / "user"
+        home.mkdir()
+        self.install_fake_chezmoi(home)
+        self.bash('id() { echo 0; }; apply_user_dotfiles "$1" "$2" "$3"', home, repo, sha, ok=False)
+
+        outside = self.work / "outside"
+        outside.mkdir()
+        symlink_home = self.work / "symlink-user"
+        (symlink_home / ".local").mkdir(parents=True)
+        (symlink_home / ".local/share").symlink_to(outside)
+        self.bash('apply_user_dotfiles "$1" "$2" "$3"', symlink_home, repo, sha, ok=False)
+        self.assertEqual(list(outside.iterdir()), [])
+
+    def test_stage_config_executes_dms_then_dotfiles_then_verify_then_links(self):
+        trace = self.work / "order"
+        home = self.work / "marius"
+        home.mkdir()
+        self.bash(
+            '''
+            trace=$1 TARGET_USER=marius TARGET_HOME=$2 TARGET_UID=1001 TARGET_GID=1001
+            DRY_RUN=0 DOTFILES_REF=d05d2a25d4f1307675bb0af771f79e9b09b949b8
+            VERIFY_ROOT=$3
+            system_file() { :; }
+            id() { return 0; }
+            getent() { return 1; }
+            install() { :; }
+            chown() { :; }
+            dpkg-query() { echo 0.55.2-1; }
+            dpkg() { return 0; }
+            mktemp() { mkdir -p "$VERIFY_ROOT/v"; echo "$VERIFY_ROOT/v"; }
+            run_apply_user_dotfiles() { echo "2:dotfiles:$TARGET_USER:$DOTFILES_REF" >> "$trace"; }
+            runuser() {
+                shift 3  # -u marius --
+                while [[ $1 == env || $1 == -i || $1 == *=* ]]; do shift; done
+                case "$1" in
+                    dms) echo "1:dms:$*" >> "$trace" ;;
+                    Hyprland) echo "3:verify:$*" >> "$trace" ;;
+                    /usr/local/libexec/xc0-link-config) echo "4:link:$*" >> "$trace" ;;
+                    xdg-user-dirs-update) echo "5:xdg:$*" >> "$trace" ;;
+                    *) return 99 ;;
+                esac
+            }
+            stage_config
+            ''',
+            trace, home, self.work,
+        )
+        lines = trace.read_text().splitlines()
+        self.assertEqual(
+            [line.split(":", 2)[:2] for line in lines],
+            [["1", "dms"], ["2", "dotfiles"], ["3", "verify"], ["4", "link"], ["5", "xdg"]],
+        )
+
+    def test_run_apply_user_dotfiles_serializes_clean_subshell_payload(self):
+        repo, sha = self.dotfiles_repo_fixture()
+        home = self.work / "marius"
+        home.mkdir()
+        self.install_fake_chezmoi(home)
+        self.bash(
+            '''
+            TARGET_USER=marius TARGET_HOME=$1 DOTFILES_REPO=$2 DOTFILES_REF=$3 DRY_RUN=0 STEP=desktop-configuration
+            runuser() {
+                shift 3  # -u marius --
+                "$@"
+            }
+            run_apply_user_dotfiles
+            ''',
+            home, repo, sha,
+        )
+        self.assertIn("rgb(00ff00)", (home / ".config/hypr/hyprland.lua").read_text())
+        settings = json.loads((home / ".config/dms/settings.json").read_text())
+        self.assertEqual(settings["matugenSeedColor"], "#00FF00")
 
 
 if __name__ == "__main__":

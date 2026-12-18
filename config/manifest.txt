@@ -1,8 +1,9 @@
 # Paths beneath the login user's .config, linked individually (not whole trees).
-# DMS now owns hypr/ (hyprland.lua, dms/*.lua, lock/idle), kitty/ and its
-# bar/launcher/notification modules; the repo only stages what DMS does not.
+# DMS owns hypr/dms/*.lua and generated palettes; xcloud-gg/dotfiles (chezmoi)
+# owns hyprland.lua, kitty.conf, gtk/qt wiring and uwsm/env; this repo stages
+# portal ordering, Debian keyboard inheritance (uwsm/env-hyprland) and autostart.
 xdg-desktop-portal/hyprland-portals.conf
-uwsm/env
+uwsm/env-hyprland
 autostart/nm-applet.desktop
 autostart/blueman.desktop
 autostart/polkit-mate-authentication-agent-1.desktop

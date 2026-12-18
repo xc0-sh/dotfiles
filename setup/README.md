@@ -14,12 +14,15 @@ sudo sh /opt/xc0/dotfiles/setup/bootstrap.sh --profile stable --user marius
 Standalone interface:
 
 ```text
-bootstrap.sh --profile {testing|stable|loki|thor|baldr|generic|qemu} --user USER [--dry-run] [--nvidia-prepared]
+bootstrap.sh --profile {testing|stable|loki|thor|baldr|generic|qemu} --user USER [--ref REF] [--dry-run] [--nvidia-prepared]
 bootstrap.sh --help
 ```
 
 - Both `--profile` and `--user` are required. The user must already exist, have a
   normal login UID and a real, absolute home directory. Root is not a login user.
+- `--ref REF` (optional) selects the `xcloud-gg/dotfiles` commit, tag, or branch
+  applied on top of `dms setup` (default: the reviewed commit SHA pinned in
+  `setup/bootstrap.sh` and `VERSIONS.md`).
 - All host profiles (`loki`, `thor`, `baldr`, `generic`, `qemu`) require Debian 13
   (`trixie`): the Dux/DMS desktop is published for `Debian_13` only (no
   testing/forky target yet). The Hyprland base uses `trixie-backports`; the Dux
@@ -103,11 +106,21 @@ clipboard/screenshot tools. No Rust/compiler stack or downloaded rice binaries.
 greetd + `dms-greeter` is the login manager (vt 7), running as a dedicated
 unprivileged `greeter` account with a private `/var/cache/dms-greeter`. It
 authenticates the real user through PAM; there is no default password or autologin.
-The offered session is native Wayland Hyprland. DMS owns the Hyprland and Kitty
-configuration (`dms setup headless --compositor hyprland --terminal kitty`), and UWSM
-owns the session environment, portal activation, native graphical-session units and
-XDG autostart lifecycle; bootstrap never runs `systemctl --user` as root or connects
-to a user's existing bus. A rescue login remains on Ctrl+Alt+F2. See
+The offered session is native Wayland Hyprland. Desktop responsibilities are split
+between two repositories: `xc0-sh/dotfiles` owns packages, `greetd` + `dms-greeter`,
+DMS base generation, and system session glue, while `xcloud-gg/dotfiles` owns the
+operator's personal theme and desktop config. As the target login user, bootstrap
+runs `dms setup headless --compositor hyprland --terminal kitty --skip-existing` to
+generate `hypr/dms/*.lua` and palette targets, clones and verifies
+`https://github.com/xcloud-gg/dotfiles.git` into `~/.local/share/chezmoi` inside a
+rollback-guarded source transaction, applies it with `chezmoi` (installing the
+SHA256-pinned `chezmoi` binary into `~/.local/bin/chezmoi` when not preinstalled),
+runs `xcloud-dots theme green` to pin the `#00FF00` green theme, verifies the final
+`~/.config/hypr/hyprland.lua` with `Hyprland --verify-config`, and links the staged
+manifest (`hyprland-portals.conf`, `uwsm/env-hyprland`, XDG autostart). UWSM owns
+the session environment, portal activation, native graphical-session units and XDG
+autostart lifecycle; bootstrap never runs `systemctl --user` as root or connects to
+a user's existing bus. A rescue login remains on Ctrl+Alt+F2. See
 [the configuration guide](../config/README.md).
 
 The exact session filename is `xc0-hyprland.desktop`, installed in
@@ -147,9 +160,14 @@ the code/unit/container checks do not establish real network reconnection.
 - System files are atomically replaced only when different, with previous data
   retained under root-only `/var/backups/xc0-bootstrap-XXXXXXXX/`.
 - Managed configuration is staged in root-owned `/usr/local/share/xc0-desktop`,
-  not linked to an editable Git working tree. The home-link helper runs as the
-  selected user. Conflicting leaves are moved to `NAME.xc0-backup[.N]`; unrelated
-  data is preserved. Correct links are left unchanged on subsequent runs.
+  not linked to an editable Git working tree. All home-directory operations
+  (`dms setup`, `xcloud-gg/dotfiles` staging/`chezmoi apply`/`xcloud-dots theme green`,
+  `Hyprland --verify-config`, and the home-link helper) run as the selected user,
+  never root. Any failure during dotfiles replacement, `chezmoi apply`, or theme
+  pinning restores the previous `~/.local/share/chezmoi` source checkout.
+  Conflicting manifest leaves are moved to `NAME.xc0-backup[.N]`; unrelated data is
+  preserved. Correct links and unchanged `chezmoi` targets are left unchanged on
+  subsequent runs.
 - A real run takes an exclusive lock and writes a root-readable log under
   `/var/log/xc0-bootstrap/`. Errors include the stage and exit status. A previous
   `last-success` is historical, not proof that a later failed run succeeded.
@@ -157,7 +175,9 @@ the code/unit/container checks do not establish real network reconnection.
   `/var/lib/xc0-bootstrap/packages.tsv`; selected apt policies and successful
   profile/user metadata are adjacent. Apt repositories intentionally track signed
   security/maintenance updates: the Git pin does **not** pin all Debian packages
-  forever. No custom release binary is downloaded.
+  forever. Because Debian 13 (`trixie`) does not package `chezmoi`, bootstrap
+  installs the SHA256-pinned `chezmoi` release into the login user's
+  `~/.local/bin/chezmoi` when `chezmoi` is not already available.
 
 Bootstrap rejects non-Debian systems, including the Arch build workstation.
 Do not try to run it there. `--help`, lint and deterministic fixture tests are safe

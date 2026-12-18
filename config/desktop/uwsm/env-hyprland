@@ -1,5 +1,6 @@
 #!/bin/sh
-# UWSM's environment-preparation phase, sourced as the login user.
+# UWSM Hyprland environment-preparation phase, sourced after ~/.config/uwsm/env
+# (which is rendered per host from xcloud-gg/dotfiles via chezmoi).
 if [ -r /etc/default/keyboard ]; then
     # Standard Debian shell-assignment file, controlled by root.
     # shellcheck disable=SC1091

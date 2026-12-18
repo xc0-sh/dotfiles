@@ -4,7 +4,7 @@ Run from the repository root, as the normal user:
 
 ```sh
 bash -n FIRST-RUN.sh setup/bootstrap.sh setup/link-config.sh setup/session.sh tests/bootstrap/container-smoke.sh
-shellcheck FIRST-RUN.sh setup/bootstrap.sh setup/link-config.sh setup/session.sh config/desktop/uwsm/env tests/bootstrap/container-smoke.sh
+shellcheck FIRST-RUN.sh setup/bootstrap.sh setup/link-config.sh setup/session.sh config/desktop/uwsm/env-hyprland tests/bootstrap/container-smoke.sh
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests/bootstrap -v
 ```
 

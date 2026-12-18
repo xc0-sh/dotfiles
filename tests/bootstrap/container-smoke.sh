@@ -23,8 +23,8 @@ cp -a /source/setup /source/config /var/tmp/bootstrap-source/
 bootstrap=/var/tmp/bootstrap-source/setup/bootstrap.sh
 useradd -m -u 1001 -s /bin/bash marius
 install -d -o marius -g marius /home/marius/.config /home/marius/.config/uwsm
-printf 'original user data\n' > /home/marius/.config/uwsm/env
-chown marius:marius /home/marius/.config/uwsm/env
+printf 'original user data\n' > /home/marius/.config/uwsm/env-hyprland
+chown marius:marius /home/marius/.config/uwsm/env-hyprland
 install -d /etc/network/interfaces.d
 printf 'source /etc/network/interfaces.d/*\nauto lo\niface lo inet loopback\nallow-hotplug enp1s0\niface enp1s0 inet dhcp\n' > /etc/network/interfaces
 cp /etc/network/interfaces /var/tmp/interfaces-before
@@ -41,9 +41,12 @@ sh "$bootstrap" --profile "$profile" --user marius
 sh "$bootstrap" --profile "$profile" --user marius
 cmp /etc/network/interfaces /var/tmp/interfaces-before
 cmp /usr/sbin/policy-rc.d /var/tmp/policy-before
-test -L /home/marius/.config/uwsm/env
-test "$(cat /home/marius/.config/uwsm/env.xc0-backup)" = 'original user data'
-test ! -e /home/marius/.config/uwsm/env.xc0-backup.1
+test -L /home/marius/.config/uwsm/env-hyprland
+test "$(cat /home/marius/.config/uwsm/env-hyprland.xc0-backup)" = 'original user data'
+test ! -e /home/marius/.config/uwsm/env-hyprland.xc0-backup.1
+test -s /home/marius/.config/uwsm/env
+test -d /home/marius/.local/share/chezmoi/.git
+grep -q '"#00FF00"' /home/marius/.config/dms/settings.json
 test -s /home/marius/.config/hypr/hyprland.lua
 test -s /usr/share/wayland-sessions/xc0-hyprland.desktop
 test "$(readlink /etc/systemd/system/networking.service)" = /dev/null
