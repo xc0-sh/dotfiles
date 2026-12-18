@@ -30,7 +30,7 @@ installation or desktop success.
 4. Run `acceptance.sh` without `--desktop`: it must prove the base and show the
     next-step Git commands, with no Hyprland running. Base acceptance ends here.
    Build the test ISO with `--hostname loki` or `--hostname thor`, then use
-   `acceptance.sh testing marius --host loki` or
+   `acceptance.sh stable marius --host loki` or
    `acceptance.sh stable marius --host thor` to assert the exact normal account
    IDs, locked xcloud password, home owners, UUID/subvolume layout, LUKS2 mapper
    and correctly sized boot partitions. These are required new-layout checks;

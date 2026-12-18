@@ -35,7 +35,7 @@ findmnt -rn -o SOURCE / | grep -q /dev/mapper/
 lsblk -nr -o TYPE | grep -qx crypt
 pass 'encrypted root/LVM boot'
 if [ -n "$expected_host" ]; then
-    case "$expected_host:$profile" in loki:testing|thor:stable) : ;; *) exit 1 ;; esac
+    case "$expected_host:$profile" in loki:stable|thor:stable) : ;; *) exit 1 ;; esac
     [ "$(hostname -s)" = "$expected_host" ]
     grep -qx "hostname=$expected_host" /var/lib/xc0/install-status
     grep -qx "layout=$expected_host" /var/lib/xc0/install-status

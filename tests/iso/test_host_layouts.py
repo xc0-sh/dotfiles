@@ -34,7 +34,7 @@ class HostLayoutTests(unittest.TestCase):
             self.assertEqual(result.stdout.splitlines(), pairs)
             policy = policies[host]
             self.assertEqual(policy["layout"], host)
-            self.assertEqual(policy["profile"], "stable" if host == "thor" else "testing")
+            self.assertEqual(policy["profile"], "stable")
             self.assertEqual([policy[k] for k in ("marius_uid", "marius_gid", "xcloud_uid", "xcloud_gid")],
                              ["1001", "1001", "1000", "1000"])
 

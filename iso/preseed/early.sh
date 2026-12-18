@@ -7,10 +7,10 @@ set -eu
 # shellcheck source=/dev/null
 . /xc0/install.conf
 case "$LAYOUT:$PROFILE:$MARIUS_UID:$MARIUS_GID:$XCLOUD_UID:$XCLOUD_GID" in
-    loki:testing:1001:1001:1000:1000|thor:stable:1001:1001:1000:1000) : ;;
+    loki:stable:1001:1001:1000:1000|thor:stable:1001:1001:1000:1000|thor:testing:1001:1001:1000:1000) : ;;
     *) exit 1 ;;
 esac
-case "$HOSTNAME:$LAYOUT" in loki:thor|thor:loki) exit 1 ;; esac
+case "$HOSTNAME:$LAYOUT:$PROFILE" in loki:loki:stable|thor:thor:stable) : ;; loki:*|thor:*) exit 1 ;; esac
 product=$(cat /sys/class/dmi/id/product_name)
 [ -n "$product" ] || exit 1
 case "$MODE" in

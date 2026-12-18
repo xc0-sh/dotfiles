@@ -95,7 +95,7 @@ class DiskScriptTests(unittest.TestCase):
         target_mode = ("vm-test" if mode == "vm-test" else "serial-dmi") if target_mode is None else target_mode
         values = {
             "MODE": mode,
-            "PROFILE": "stable" if hostname == "thor" else "testing",
+            "PROFILE": "stable",
             "LAYOUT": "thor" if hostname == "thor" else "loki",
             "MARIUS_UID": "1001", "MARIUS_GID": "1001",
             "XCLOUD_UID": "1000", "XCLOUD_GID": "1000",
@@ -797,10 +797,10 @@ class BuildValidationTests(unittest.TestCase):
         self.assert_no_repack_tools_ran()
 
     def test_release_rejects_the_wrong_suite_for_each_named_host(self):
-        for host, profile in (("loki", "stable"), ("thor", "testing")):
+        for host, profile in (("loki", "testing"), ("thor", "testing")):
             result = self.run_build(*self.target, "--hostname", host, profile=profile)
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("loki requires testing; thor requires stable", result.stderr)
+            self.assertIn("loki and thor require stable", result.stderr)
             self.assert_no_repack_tools_ran()
 
     def test_model_policy_is_thor_only_and_requires_exactly_one_complete_policy(self):
@@ -817,7 +817,7 @@ class BuildValidationTests(unittest.TestCase):
             with self.subTest(options=extra):
                 result = self.run_build(*extra, "--stage2-ref", REF)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertRegex(result.stderr, "requires --hostname thor|exactly one complete policy|loki requires testing")
+                self.assertRegex(result.stderr, "requires --hostname thor|exactly one complete policy")
                 self.assert_no_repack_tools_ran()
 
     def test_empty_values_and_unsafe_models_are_rejected(self):
@@ -903,7 +903,7 @@ else:
         (credentials / "luks-passphrase").write_text("synthetic-throwaway-passphrase\n")
         (credentials / "user-password-hash").write_text("$6$synthetic-throwaway-hash\n")
         fixture_env = dict(XC0_STOCK=str(stock), XC0_EXPORTED=str(exported))
-        policies = (("loki", "testing", "serial-dmi", self.target + ("--hostname", "loki")),
+        policies = (("loki", "stable", "serial-dmi", self.target + ("--hostname", "loki")),
                     ("thor", "stable", "model-confirm", self.model_target),
                     ("xc0-stable-vm", "stable", "vm-test", ("--vm-test", "--secrets-dir", str(credentials))))
         for hostname, profile, target_mode, options in policies:
@@ -971,7 +971,7 @@ else:
 
 def artifact_metadata(*, target_mode="serial-dmi", hostname="loki", mode="release"):
     model_policy = target_mode == "model-confirm"
-    profile = "stable" if hostname == "thor" else "testing"
+    profile = "stable"
     return {
         "schema": 3,
         "iso_id": f"xc0-{hostname}-{profile}-{mode}-{REF[:12]}",
@@ -1085,8 +1085,8 @@ class ArtifactPolicyTests(unittest.TestCase):
                 self.assertIn("hostname", result.stderr)
 
     def test_expected_profile_and_fixed_numeric_map_are_enforced(self):
-        self.assertEqual(self.run_verify("--expect-profile", "testing").returncode, 0)
-        result = self.run_verify("--expect-profile", "stable")
+        self.assertEqual(self.run_verify("--expect-profile", "stable").returncode, 0)
+        result = self.run_verify("--expect-profile", "testing")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("expected profile", result.stderr)
         for key in ("marius_uid", "marius_gid", "xcloud_uid", "xcloud_gid"):
@@ -1260,7 +1260,7 @@ exit 0
     def tearDown(self):
         self.temporary.cleanup()
 
-    def write_config(self, hostname="fixture", profile="testing", layout="loki"):
+    def write_config(self, hostname="fixture", profile="testing", layout="thor"):
         self.config.write_text(f"MODE=release\nPROFILE={profile}\nHOSTNAME={hostname}\nLAYOUT={layout}\n"
                                f"MARIUS_UID=1001\nMARIUS_GID=1001\nXCLOUD_UID=1000\nXCLOUD_GID=1000\n"
                                f"STAGE2_REF={REF}\nISO_ID=fixture\n")
@@ -1304,7 +1304,7 @@ exit 0
         self.assertTrue((self.root / "etc/xc0-install").is_symlink())
         self.assertEqual((self.root / "etc/xc0-install").read_text(), status)
         self.assertIn(REF, (self.root / "etc/xc0-next-steps").read_text())
-        self.assertIn("layout=loki\nmarius=1001:1001\nxcloud=1000:1000\n", status)
+        self.assertIn("layout=thor\nmarius=1001:1001\nxcloud=1000:1000\n", status)
         self.assertEqual((self.root / "accounts.log").read_text().splitlines(), ["prepare", "--check"])
         self.assertEqual((self.root / "boot/efi/EFI/debian/grub.cfg").read_text(),
                          "search --no-floppy --fs-uuid --set=root fixture-boot-uuid\n"
@@ -1316,8 +1316,8 @@ exit 0
     def test_next_steps_are_hostname_specific_and_dry_run_precedes_apply(self):
         for hostname, profile in (("loki", "loki"), ("thor", "thor"), ("other", "testing")):
             with self.subTest(hostname=hostname):
-                suite = "stable" if hostname == "thor" else "testing"
-                layout = "thor" if hostname == "thor" else "loki"
+                suite = "testing" if profile == "testing" else "stable"
+                layout = "loki" if hostname == "loki" else "thor"
                 self.write_config(hostname, suite, layout)
                 (self.root / "etc/os-release").write_text(
                     "ID=debian\nVERSION_CODENAME=" + ("trixie" if suite == "stable" else "forky") + "\n")

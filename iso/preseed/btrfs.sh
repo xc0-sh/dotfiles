@@ -60,9 +60,10 @@ exec >> "$progress_log" 2>&1
 progress() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 progress "started host=$HOSTNAME layout=$LAYOUT"
 case "$LAYOUT:$PROFILE:$MARIUS_UID:$MARIUS_GID:$XCLOUD_UID:$XCLOUD_GID" in
-    loki:testing:1001:1001:1000:1000|thor:stable:1001:1001:1000:1000) : ;;
+    loki:stable:1001:1001:1000:1000|thor:stable:1001:1001:1000:1000|thor:testing:1001:1001:1000:1000) : ;;
     *) die 'unapproved host policy' ;;
 esac
+case "$HOSTNAME:$LAYOUT:$PROFILE" in loki:loki:stable|thor:thor:stable) : ;; loki:*|thor:*) die 'unapproved host policy' ;; esac
 layout "$LAYOUT"
 progress 'host policy accepted'
 sh -eu /xc0/select-disk.sh --validate-authorized

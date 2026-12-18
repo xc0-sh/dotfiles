@@ -28,9 +28,9 @@ host (`loki`, `baldr`, `thor`, `generic`, `qemu`, and the `stable` alias) runs o
 Debian 13 (`trixie`); `--profile testing` (`forky`) is preserved as a profile name
 with an explicit preflight guard that refuses execution until upstream publishes a
 `forky` Dux target (and refuses `loki`/`thor`/`baldr` as host/suite mismatches).
-Stage-1 `iso/hosts.json` retains its Schema-3 base-only `testing`/`stable` artifact
-bindings separately from Stage-2 desktop bootstrap until a separate Stage-1 schema
-revision moves `loki`'s base ISO to `stable`.
+Stage-1 `iso/hosts.json` likewise binds both `loki` and `thor` base ISOs to
+`stable` (`trixie`); `testing` remains an unbound base-ISO profile name (refused
+for `--hostname loki` and `--hostname thor`).
 
 The desktop session is native Wayland (Hyprland); only `hyprland uwsm
 xdg-desktop-portal-hyprland hyprland-guiutils` (plus `libxkbcommon0` ABI helpers)
@@ -108,7 +108,7 @@ From a clean, reviewed source checkout, with the pinned source netinst available
 ```sh
 ref=$(git rev-parse HEAD)
 ref12=$(printf '%.12s' "$ref")
-sh iso/build.sh ~/debian-iso/stable/debian-13.7.0-amd64-netinst.iso testing \
+sh iso/build.sh ~/debian-iso/stable/debian-13.7.0-amd64-netinst.iso stable \
   --hostname loki --target-dmi 20W80011MX --target-serial S3WSNE0K602971
 sh iso/build.sh ~/debian-iso/stable/debian-13.7.0-amd64-netinst.iso stable \
   --hostname thor --target-model WDS100T1X0E --protected-model WDS200T1X0E
@@ -116,7 +116,7 @@ sh iso/build.sh ~/debian-iso/stable/debian-13.7.0-amd64-netinst.iso stable \
 
 Optionally add `--stage2-ref <full-reviewed-40-character-commit>` to both builds
 and use that commit's first 12 characters for `ref12`; a dirty source tree is
-still refused. The outputs are `build/xc0-loki-testing-release-<ref12>.iso` and
+still refused. The outputs are `build/xc0-loki-stable-release-<ref12>.iso` and
 `build/xc0-thor-stable-release-<ref12>.iso`, each with `.iso.manifest.json` and
 `.iso.sha256` sidecars. Recheck loki's recorded hardware identity before use.
 **thor's physical DMI and serials are unknown, and its hardware is not validated**;
@@ -129,21 +129,21 @@ partitions, then run (replace the partition placeholder only):
 ```sh
 lsblk -o NAME,SIZE,TRAN,LABEL,SERIAL,MOUNTPOINTS
 sh iso/copy-to-ventoy.sh \
-  --loki "build/xc0-loki-testing-release-${ref12}.iso" \
+  --loki "build/xc0-loki-stable-release-${ref12}.iso" \
   --thor "build/xc0-thor-stable-release-${ref12}.iso" \
   --usb-serial 25030837640037 /dev/USB_PARTITION
 ```
 
 The helper requires that exact USB parent serial, removable USB transport,
 `Ventoy` label, exFAT/FAT and no active VM use. It verifies both host-bound source
-artifacts and their testing/stable profiles before writing, requires matching
+artifacts and their stable profiles before writing, requires matching
 reviewed `config_ref` values, stages both sets, retains the first Ventoy JSON backup
 without overwriting it on later runs, and imports only the existing visual theme.
 It never formats or installs Ventoy. After sync/unmount and parent-buffer flush,
 it remounts read-only and compares all copies, checks both SHA256 files and
 verifies both embedded host identities/profiles again. A failure is not deployable media.
 
-The menu has no auto-boot timeout: select **loki testing/forky** or **thor Debian 13
+The menu has no auto-boot timeout: select **loki Debian 13 stable/trixie** or **thor Debian 13
 stable/trixie**. The destination sets are `/xc0/xc0-loki-installer.iso` and
 `/xc0/xc0-thor-installer.iso` with their manifest/checksum sidecars. Their preseed
 is inside each ISO; no Ventoy host template is selected. Successful installation

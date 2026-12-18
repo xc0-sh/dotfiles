@@ -22,10 +22,10 @@ trap record_exit EXIT
 exec >>/var/log/xc0-install.log 2>&1
 printf 'xc0: starting %s, git=%s\n' "$ISO_ID" "$STAGE2_REF"
 case "$LAYOUT:$PROFILE:$MARIUS_UID:$MARIUS_GID:$XCLOUD_UID:$XCLOUD_GID" in
-    loki:testing:1001:1001:1000:1000|thor:stable:1001:1001:1000:1000) : ;;
+    loki:stable:1001:1001:1000:1000|thor:stable:1001:1001:1000:1000|thor:testing:1001:1001:1000:1000) : ;;
     *) echo 'unapproved layout/identity policy' >&2; exit 1 ;;
 esac
-case "$HOSTNAME:$LAYOUT" in loki:thor|thor:loki) exit 1 ;; esac
+case "$HOSTNAME:$LAYOUT:$PROFILE" in loki:loki:stable|thor:thor:stable) : ;; loki:*|thor:*) exit 1 ;; esac
 sh /root/xc0-accounts.sh
 
 if [ "$PROFILE" = testing ]; then

@@ -21,7 +21,7 @@ esac
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 command -v mountpoint >/dev/null || { echo 'missing tool: mountpoint' >&2; exit 2; }
 # Host and suite are bound into each ISO, not inferred from its filename.
-python3 "$here/verify-artifact.py" --expect-hostname loki --expect-profile testing "$loki"
+python3 "$here/verify-artifact.py" --expect-hostname loki --expect-profile stable "$loki"
 python3 "$here/verify-artifact.py" --expect-hostname thor --expect-profile stable "$thor"
 # One stick must represent one reviewed post-install checkout.
 python3 - "$loki.manifest.json" "$thor.manifest.json" <<'PY'
@@ -273,7 +273,7 @@ require_mount_state 32
 sudo -n blockdev --flushbufs "$parent"
 sudo -n mount -o "ro,uid=$(id -u),gid=$(id -g),umask=077" "$partition" "$mountpoint"
 require_mount_state 0
-verify_set loki testing "$loki"
+verify_set loki stable "$loki"
 verify_set thor stable "$thor"
 cmp -- "$here/ventoy.json" "$ventoy_config"
 cmp -- "$here/ventoy_grub.cfg" "$ventoy_grub"

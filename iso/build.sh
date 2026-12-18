@@ -6,7 +6,7 @@ set -eu
 usage() {
     cat <<'EOF'
 Usage: iso/build.sh NETINST.iso testing|stable [options]
-  --hostname NAME           installed hostname (default loki for testing)
+  --hostname NAME           installed hostname (default debian-hyprland)
   --target-serial SERIAL     exact physical install disk serial (release mode)
   --target-dmi PRODUCT       exact DMI product_name (release mode)
   --target-model MODEL       disk model substring (attended thor release only)
@@ -49,15 +49,14 @@ for tool in xorriso cpio gzip python3 git md5sum sha256sum; do
 done
 if [ -z "$hostname" ]; then
     if [ "$mode" = vm-test ]; then hostname=xc0-$profile-vm
-    elif [ "$profile" = testing ]; then hostname=loki
     else hostname=debian-hyprland; fi
 fi
 case "$hostname" in ''|*[!a-z0-9-]*|-*|*-) echo 'invalid hostname' >&2; exit 2 ;; esac
 [ "${#hostname}" -le 63 ] || exit 2
 case "$hostname:$profile" in
-    loki:stable|thor:testing) echo 'loki requires testing; thor requires stable' >&2; exit 2 ;;
+    loki:testing|thor:testing) echo 'loki and thor require stable' >&2; exit 2 ;;
 esac
-if [ "$profile" = testing ]; then layout=loki; else layout=thor; fi
+case "$hostname" in loki) layout=loki ;; *) layout=thor ;; esac
 if [ "$mode" = vm-test ]; then
     target_mode=vm-test serial=XC0_TEST_DISK dmi=QEMU model='' protected=''
     [ -n "$secrets" ] || { echo '--vm-test needs --secrets-dir' >&2; exit 2; }
@@ -147,9 +146,9 @@ if set(hosts) != {'loki', 'thor'}:
 policy = hosts[layout]
 if set(policy) != {'profile', 'layout', 'marius_uid', 'marius_gid', 'xcloud_uid', 'xcloud_gid'}:
     sys.exit('unexpected host policy fields')
-if policy['profile'] != profile or policy['layout'] != layout:
+if policy['layout'] != layout or (hostname in hosts and policy['profile'] != profile):
     sys.exit('host policy does not match the selected suite/layout')
-metadata = dict(policy, schema=3, iso_id=iso_id, hostname=hostname, mode=mode,
+metadata = dict(policy, profile=profile, schema=3, iso_id=iso_id, hostname=hostname, mode=mode,
                 target_mode=target_mode, target_serial=serial, target_dmi=dmi,
                 target_model=model, protected_model=protected, config_ref=ref)
 verifier['_validate_common'](metadata, 'generated host policy')

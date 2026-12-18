@@ -1,6 +1,6 @@
 {
   "loki": {
-    "profile": "testing",
+    "profile": "stable",
     "layout": "loki",
     "marius_uid": "1001",
     "marius_gid": "1001",

@@ -50,7 +50,7 @@ The OS disk is GPT with no disk-backed swap:
   `@snapshots` `/.snapshots`, `@var_log` `/var/log`, `@var_tmp` `/var/tmp`,
   `@aios` `/var/lib/aios`, `@srv_aios` `/srv/aios`, `@xccode`
   `/var/lib/xcloud/xccode`; options `noatime,compress=zstd:1`.
-* **loki/testing/forky:** 1 GiB FAT32 ESP at `/boot/efi`, 1 GiB ext4 `/boot`,
+* **loki/stable/trixie:** 1 GiB FAT32 ESP at `/boot/efi`, 1 GiB ext4 `/boot`,
   LUKS2 → LVM → one Btrfs root LV. Flat mounts are `@` `/`, `@home` `/home`, `@pkg`
   `/var/cache/pacman/pkg`, `@log` `/var/log`, and `@swap` `/swap`; options
   `noatime,compress=zstd:3`. The empty `@swap` directory gets `+C` before copying;
@@ -78,7 +78,7 @@ not a claim that builds, USB deployment or physical installs have been executed.
 ref=$(git rev-parse HEAD)
 ref12=$(printf '%.12s' "$ref")
 
-sh iso/build.sh ~/debian-iso/stable/debian-13.7.0-amd64-netinst.iso testing \
+sh iso/build.sh ~/debian-iso/stable/debian-13.7.0-amd64-netinst.iso stable \
   --hostname loki \
   --target-dmi 20W80011MX \
   --target-serial S3WSNE0K602971
@@ -122,7 +122,7 @@ clearing it. The guard explicitly sets and rechecks both `partman-auto/disk` and
 The outputs under ignored `build/` are distinct, host-bound release sets:
 
 ```text
-xc0-loki-testing-release-<ref12>.iso
+xc0-loki-stable-release-<ref12>.iso
 xc0-thor-stable-release-<ref12>.iso
 ```
 
@@ -141,7 +141,7 @@ operator's password manager before leaving the installer.
 ```sh
 lsblk -o NAME,SIZE,TRAN,LABEL,SERIAL,MOUNTPOINTS
 sh iso/copy-to-ventoy.sh \
-  --loki "build/xc0-loki-testing-release-${ref12}.iso" \
+  --loki "build/xc0-loki-stable-release-${ref12}.iso" \
   --thor "build/xc0-thor-stable-release-${ref12}.iso" \
   --usb-serial 25030837640037 /dev/USB_PARTITION
 ```
@@ -155,7 +155,7 @@ must succeed. No disk is formatted and the Ventoy bootloader is not installed or
 updated by this helper (its installed version is not established by `VERSIONS.md`).
 
 Both source artifacts must pass `verify-artifact.py` with `--expect-hostname loki
---expect-profile testing` or `--expect-hostname thor --expect-profile stable`.
+--expect-profile stable` or `--expect-hostname thor --expect-profile stable`.
 Their full `config_ref` values must match, so one stick represents one reviewed
 checkout. All these checks precede any writable mount. The complete sets on the
 stick are renamed to:
@@ -180,7 +180,7 @@ directory, ancestors and assets must not be symlinks). The reviewed `ventoy.json
 and F6 `ventoy_grub.cfg` replace the old menu; no old install scripts, templates
 or instructions are copied. The ISOs contain their own preseed, so Ventoy has no
 `auto_install` entries. The list menu searches `/xc0` only, has no automatic boot
-timeout/default image, and labels loki testing/forky and thor stable/trixie clearly.
+timeout/default image, and labels loki stable/trixie and thor stable/trixie clearly.
 
 After sync and unmount, the helper flushes the parent disk's block buffers,
 remounts read-only, compares every deployed file, runs both ISO checksums and the
@@ -209,8 +209,9 @@ a directory still reported as mounted.
    the host-specific post-install commands as `marius`:
    - **loki:** `sudo bash setup/bootstrap.sh --profile loki --user marius --dry-run`,
      then the same command without `--dry-run` after reviewing its output
-     (requires a Debian 13 `trixie` base; Stage-1 `testing`/`forky` base ISOs stop
-     at the base OS because Dux/DMS is `Debian_13`-only).
+     (both `loki`'s base ISO and Stage-2 target Debian 13 `trixie`; unbound
+     `testing`/`forky` base ISOs stop at the base OS because Dux/DMS is
+     `Debian_13`-only).
    - **thor:** `./FIRST-RUN.sh --check`. Resolve its Snapper, signed xccode
      release/key, and manual NVIDIA/MOK prerequisites before `--apply`. The script
      runs the existing desktop bootstrap dry-run first and never enrolls MOK or

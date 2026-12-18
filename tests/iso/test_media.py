@@ -49,10 +49,10 @@ class ArtifactVerificationTests(unittest.TestCase):
         self.xorriso_log = self.work / "xorriso.log"
         self.metadata = {
             "schema": 3,
-            "iso_id": "xc0-loki-testing-release-" + "a" * 12,
+            "iso_id": "xc0-loki-stable-release-" + "a" * 12,
             "hostname": "loki",
             "mode": "release",
-            "profile": "testing",
+            "profile": "stable",
             "layout": "loki",
             "marius_uid": "1001",
             "marius_gid": "1001",
@@ -156,7 +156,7 @@ class ArtifactVerificationTests(unittest.TestCase):
     def test_stale_release_manifest_cannot_launder_vm_test_iso(self):
         vm_metadata = dict(
             self.metadata, mode="vm-test", target_mode="vm-test", target_serial="XC0_TEST_DISK",
-            target_dmi="QEMU", iso_id="xc0-loki-testing-vm-test-" + "a" * 12,
+            target_dmi="QEMU", iso_id="xc0-loki-stable-vm-test-" + "a" * 12,
         )
         self.write_embedded(vm_metadata)
         # The sidecar still says release and has the correct digest of these bytes.
@@ -236,7 +236,7 @@ class ArtifactVerificationTests(unittest.TestCase):
         self.assertFalse(self.xorriso_log.exists())
 
     def test_expected_hostname_is_checked_against_bound_embedded_identity(self):
-        result = self.run_verify(expect_hostname="loki", expect_profile="testing")
+        result = self.run_verify(expect_hostname="loki", expect_profile="stable")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.xorriso_log.unlink()
         result = self.run_verify(expect_hostname="thor", expect_profile="stable")
@@ -251,10 +251,10 @@ class ArtifactVerificationTests(unittest.TestCase):
         self.assertIn("install.conf does not match", result.stderr)
 
     def test_expected_profile_is_checked_against_the_bound_embedded_suite(self):
-        result = self.run_verify(expect_hostname="loki", expect_profile="testing")
+        result = self.run_verify(expect_hostname="loki", expect_profile="stable")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.xorriso_log.unlink()
-        result = self.run_verify(expect_hostname="loki", expect_profile="stable")
+        result = self.run_verify(expect_hostname="loki", expect_profile="testing")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("profile does not match expected profile", result.stderr)
         self.assertIn("/xc0/artifact.json", self.xorriso_log.read_text())
@@ -443,7 +443,7 @@ class CopyPreflightTests(unittest.TestCase):
         first_mount = script.index('sudo -n mount')
         self.assertLess(usb_check, first_mount)
         self.assertIn('verify-artifact.py', script[:usb_check])
-        self.assertIn('--expect-hostname loki --expect-profile testing "$loki"', script[:usb_check])
+        self.assertIn('--expect-hostname loki --expect-profile stable "$loki"', script[:usb_check])
         self.assertIn('--expect-hostname thor --expect-profile stable "$thor"', script[:usb_check])
         self.assertIn('[ -b "$partition" ]', script[:usb_check])
         self.assertIn('[ -b "$parent" ]', script[:usb_check])
@@ -483,7 +483,7 @@ class CopyDeploymentTests(unittest.TestCase):
             Path(str(image) + ".manifest.json").write_text(json.dumps({
                 "schema": 3,
                 "hostname": host,
-                "profile": "testing" if host == "loki" else "stable",
+                "profile": "stable",
                 "layout": host,
                 "marius_uid": "1001",
                 "marius_gid": "1001",
@@ -613,7 +613,7 @@ class CopyDeploymentTests(unittest.TestCase):
                 record("verify", args)
                 if (len(args) != 5 or args[0] != "--expect-hostname" or args[1] not in ("loki", "thor")
                         or args[2] != "--expect-profile"
-                        or args[3] != {"loki": "testing", "thor": "stable"}[args[1]]):
+                        or args[3] != {"loki": "stable", "thor": "stable"}[args[1]]):
                     refuse("expected host and profile verification is mandatory")
                 image = Path(args[4])
                 manifest = json.loads(Path(str(image) + ".manifest.json").read_text())
@@ -744,8 +744,8 @@ class CopyDeploymentTests(unittest.TestCase):
         self.assertLess(next(i for i, event in enumerate(events) if event["tool"] == "usb"), first_mount)
         verifications = self.events("verify")
         self.assertEqual([(event["args"][1], event["args"][3], event["mode"]) for event in verifications],
-                         [("loki", "testing", "unmounted"), ("thor", "stable", "unmounted"),
-                          ("loki", "testing", "ro"), ("thor", "stable", "ro")])
+                         [("loki", "stable", "unmounted"), ("thor", "stable", "unmounted"),
+                          ("loki", "stable", "ro"), ("thor", "stable", "ro")])
         self.assertTrue(all(events.index(event) < first_mount for event in verifications[:2]))
         self.assertEqual([Path(event["args"][4]).name for event in verifications[2:]],
                          ["xc0-loki-installer.iso", "xc0-thor-installer.iso"])
@@ -847,7 +847,7 @@ class CopyDeploymentTests(unittest.TestCase):
                 self.assertEqual(self.events("cp"), [])
 
     def test_wrong_host_profile_fails_before_mount(self):
-        for host, image, profile in (("loki", self.loki, "stable"), ("thor", self.thor, "testing")):
+        for host, image, profile in (("loki", self.loki, "testing"), ("thor", self.thor, "testing")):
             with self.subTest(host=host):
                 manifest = Path(str(image) + ".manifest.json")
                 metadata = json.loads(manifest.read_text())
@@ -1062,7 +1062,7 @@ class VentoyMenuTests(unittest.TestCase):
         })
         aliases = {item["image"]: item["alias"] for item in config["menu_alias"]}
         self.assertEqual(set(aliases), {"/xc0/xc0-loki-installer.iso", "/xc0/xc0-thor-installer.iso"})
-        for host, suite in (("loki", "forky"), ("thor", "trixie")):
+        for host, suite in (("loki", "trixie"), ("thor", "trixie")):
             self.assertIn(host, aliases[f"/xc0/xc0-{host}-installer.iso"])
             self.assertIn(suite, aliases[f"/xc0/xc0-{host}-installer.iso"])
             self.assertIn("guarded base", aliases[f"/xc0/xc0-{host}-installer.iso"])
@@ -1073,7 +1073,7 @@ class VentoyMenuTests(unittest.TestCase):
 
     def test_f6_help_describes_the_current_base_installer_not_obsolete_templates(self):
         help_text = (ISO / "ventoy_grub.cfg").read_text()
-        for required in ("loki testing/forky", "thor stable/trixie", "local marius password",
+        for required in ("loki stable/trixie", "thor stable/trixie", "local marius password",
                          "LUKS passphrase", "ERASE <live serial>", "powers off", "Remove the USB",
                          "base only", "/etc/xc0-next-steps", "stage2", "fwsetup", "halt", "reboot"):
             self.assertIn(required, help_text)

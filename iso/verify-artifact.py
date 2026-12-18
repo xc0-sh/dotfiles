@@ -82,9 +82,13 @@ def _validate_common(metadata, path):
         raise ValueError("mode must be release or vm-test")
     if metadata["profile"] not in ("stable", "testing"):
         raise ValueError("profile must be stable or testing")
-    if (metadata["layout"], metadata["profile"]) not in (("loki", "testing"), ("thor", "stable")):
-        raise ValueError("layout requires loki/testing or thor/stable")
-    if metadata["hostname"] in ("loki", "thor") and metadata["hostname"] != metadata["layout"]:
+    if (metadata["layout"], metadata["profile"]) not in (
+        ("loki", "stable"), ("thor", "stable"), ("thor", "testing")
+    ):
+        raise ValueError("layout requires loki/stable or thor/stable|testing")
+    if metadata["hostname"] in ("loki", "thor") and (
+        metadata["hostname"] != metadata["layout"] or metadata["profile"] != "stable"
+    ):
         raise ValueError("hostname does not match its host layout/profile")
     # Operator-approved deployed IDs, not the conflicting older thor prose.
     # Canonical decimal strings also match the literal initrd assignment format.

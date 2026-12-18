@@ -12,7 +12,7 @@
     "menu_alias": [
         {
             "image": "/xc0/xc0-loki-installer.iso",
-            "alias": "loki - Debian testing / forky - guarded base install"
+            "alias": "loki - Debian 13 / trixie - guarded base install"
         },
         {
             "image": "/xc0/xc0-thor-installer.iso",
